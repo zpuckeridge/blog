@@ -30,14 +30,23 @@ import type {
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const PAGE_CAP = 40;
 
+const XML_ENTITY = /&(?:amp|quot|apos|lt|gt|#39);/gu;
+
+const XML_ENTITY_TEXT: Record<string, string> = {
+  "#39": "'",
+  amp: "&",
+  apos: "'",
+  gt: ">",
+  lt: "<",
+  quot: '"',
+};
+
+/** One pass, so `&amp;lt;` stays `&lt;` and is not decoded again. */
 const decodeXml = (value: string): string =>
-  value
-    .replaceAll("&amp;", "&")
-    .replaceAll("&quot;", '"')
-    .replaceAll("&#39;", "'")
-    .replaceAll("&apos;", "'")
-    .replaceAll("&lt;", "<")
-    .replaceAll("&gt;", ">");
+  value.replaceAll(XML_ENTITY, (entity) => {
+    const name = entity.slice(1, -1);
+    return XML_ENTITY_TEXT[name] ?? entity;
+  });
 
 const quotaExceeded = (body: unknown): boolean => {
   const errors = asRecord(asRecord(body)?.error)?.errors;
