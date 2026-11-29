@@ -13,6 +13,10 @@ import type {
 const devKvStore = new Map<string, string>();
 
 const createDevKv = (): NonNullable<Cloudflare.Env["LOCATION_KV"]> => ({
+  delete: (key) => {
+    devKvStore.delete(key);
+    return Promise.resolve();
+  },
   get: (key) => Promise.resolve(devKvStore.get(key) ?? null),
   put: (key, value) => {
     devKvStore.set(key, value);
@@ -85,4 +89,25 @@ export const env: Cloudflare.Env = {
     process.env.RHYTHMS_WEBHOOK_SECRET,
   LOOPS_API_KEY: import.meta.env.LOOPS_API_KEY ?? process.env.LOOPS_API_KEY,
   VIDEO_PASSWORD: import.meta.env.VIDEO_PASSWORD ?? process.env.VIDEO_PASSWORD,
+  APPLE_MUSIC_TEAM_ID:
+    import.meta.env.APPLE_MUSIC_TEAM_ID ?? process.env.APPLE_MUSIC_TEAM_ID,
+  APPLE_MUSIC_KEY_ID:
+    import.meta.env.APPLE_MUSIC_KEY_ID ?? process.env.APPLE_MUSIC_KEY_ID,
+  APPLE_MUSIC_PRIVATE_KEY:
+    import.meta.env.APPLE_MUSIC_PRIVATE_KEY ??
+    process.env.APPLE_MUSIC_PRIVATE_KEY,
+  APPLE_MUSIC_USER_TOKEN:
+    import.meta.env.APPLE_MUSIC_USER_TOKEN ??
+    process.env.APPLE_MUSIC_USER_TOKEN,
+  SPOTIFY_CLIENT_ID:
+    import.meta.env.SPOTIFY_CLIENT_ID ?? process.env.SPOTIFY_CLIENT_ID,
+  SPOTIFY_CLIENT_SECRET:
+    import.meta.env.SPOTIFY_CLIENT_SECRET ?? process.env.SPOTIFY_CLIENT_SECRET,
+  GOOGLE_CLIENT_ID:
+    import.meta.env.GOOGLE_CLIENT_ID ?? process.env.GOOGLE_CLIENT_ID,
+  GOOGLE_CLIENT_SECRET:
+    import.meta.env.GOOGLE_CLIENT_SECRET ?? process.env.GOOGLE_CLIENT_SECRET,
+  PLAYLIST_SYNC_ADMIN_SECRET:
+    import.meta.env.PLAYLIST_SYNC_ADMIN_SECRET ??
+    process.env.PLAYLIST_SYNC_ADMIN_SECRET,
 };

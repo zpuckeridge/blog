@@ -26,20 +26,25 @@ bun run preview
 
 Set these in `.env.local` (and matching Worker secrets in production):
 
-| Variable                    | Purpose                                                                                        |
-| --------------------------- | ---------------------------------------------------------------------------------------------- |
-| **DIRECTUS_URL**            | Directus instance URL (required for content)                                                   |
-| **DIRECTUS_TOKEN**          | Read-only static token (required; public collection read is disabled)                          |
-| **PUBLIC_SITE_URL**         | Canonical URL (e.g. `https://zacchary.me`) for RSS, sitemap, and metadata                      |
-| **LOOPS_API_KEY**           | Newsletter signups via [Loops](https://loops.so)                                               |
-| **GITHUB_TOKEN**            | GitHub contributions graph                                                                     |
-| **VIDEO_PASSWORD**          | Password gate for `/videos` and `/video/`*                                                     |
-| **LOCATION_WEBHOOK_SECRET** | Authenticates iOS Shortcuts location webhooks (`/api/location`)                                |
-| **RHYTHMS_WEBHOOK_SECRET**  | Bearer token for `POST /api/rhythms` (optional; falls back to location)                        |
-| **APPLE_MUSIC_TEAM_ID**     | Apple Music API team id for developer token signing                                            |
-| **APPLE_MUSIC_KEY_ID**      | Apple Music API key id for developer token signing                                             |
-| **APPLE_MUSIC_PRIVATE_KEY** | Apple Music API private key (.p8 PEM contents, including headers)                              |
-| **APPLE_MUSIC_USER_TOKEN**  | Optional dev-only Music User Token (production stores token in KV as `apple-music:user-token`) |
+| Variable                       | Purpose                                                                                        |
+| ------------------------------ | ---------------------------------------------------------------------------------------------- |
+| **DIRECTUS_URL**               | Directus instance URL (required for content)                                                   |
+| **DIRECTUS_TOKEN**             | Read-only static token (required; public collection read is disabled)                          |
+| **PUBLIC_SITE_URL**            | Canonical URL (e.g. `https://zacchary.me`) for RSS, sitemap, and metadata                      |
+| **LOOPS_API_KEY**              | Newsletter signups via [Loops](https://loops.so)                                               |
+| **GITHUB_TOKEN**               | GitHub contributions graph                                                                     |
+| **VIDEO_PASSWORD**             | Password gate for `/videos` and `/video/`*                                                     |
+| **LOCATION_WEBHOOK_SECRET**    | Authenticates iOS Shortcuts location webhooks (`/api/location`)                                |
+| **RHYTHMS_WEBHOOK_SECRET**     | Bearer token for `POST /api/rhythms` (optional; falls back to location)                        |
+| **APPLE_MUSIC_TEAM_ID**        | Apple Music API team id for developer token signing                                            |
+| **APPLE_MUSIC_KEY_ID**         | Apple Music API key id for developer token signing                                             |
+| **APPLE_MUSIC_PRIVATE_KEY**    | Apple Music API private key (.p8 PEM contents, including headers)                              |
+| **APPLE_MUSIC_USER_TOKEN**     | Optional dev-only Music User Token (production stores token in KV as `apple-music:user-token`) |
+| **PLAYLIST_SYNC_ADMIN_SECRET** | Bearer token for `/api/playlist-sync` admin routes                                             |
+| **SPOTIFY_CLIENT_ID**          | Spotify application client id for playlist sync                                                |
+| **SPOTIFY_CLIENT_SECRET**      | Spotify application client secret for playlist sync                                            |
+| **GOOGLE_CLIENT_ID**           | Google OAuth client id for YouTube Music playlist sync                                         |
+| **GOOGLE_CLIENT_SECRET**       | Google OAuth client secret for YouTube Music playlist sync                                     |
 
 For `astro dev` / `wrangler dev`, put **VIDEO_PASSWORD** and **LOCATION_WEBHOOK_SECRET** in `.dev.vars` as well (gitignored).
 
@@ -66,6 +71,7 @@ For `astro dev` / `wrangler dev`, put **VIDEO_PASSWORD** and **LOCATION_WEBHOOK_
 - **Discord status** — Lanyard (REST + WebSocket on the client)
 - **Apple Music** — Now playing comes from Discord activity via Lanyard. Play history and the homepage recent list come from the half-hourly Apple Music poll, using the Music User Token in KV (`apple-music:user-token`). Stored plays keep a `source` field (`lanyard` for older rows, `apple` for the poll). Apple Music user tokens expire after roughly six months; restore the removed `/music/connect` flow from git history, re-authorise once, then remove it again—or set `APPLE_MUSIC_USER_TOKEN` locally and write KV via Wrangler.
 - **Music history** — `/music` shows monthly stats and up to 1,000 plays for the selected month; the full log and monthly aggregates (`listening:stats` in KV) keep every play. Genres come from Apple’s API on ingest. Backfill: `POST /api/listening/backfill` with batched `offset=` (Bearer `RHYTHMS_WEBHOOK_SECRET`); use `?rebuild=stats` to rebuild stats only.
+- **Playlist sync** — One-way mirror of selected Apple Music playlists to private Spotify and YouTube Music playlists. Apple Music is the source of truth. Configure sources in `src/lib/playlist-sync/config.ts`. A cron runs every six hours (`0 */6 * * *`). Manual run and status live at `/api/playlist-sync` and require `Authorization: Bearer PLAYLIST_SYNC_ADMIN_SECRET`. Refresh tokens are stored in `LOCATION_KV` and are never written to the repo. See [Playlist sync](#playlist-sync) below.
 - **Status history heatmaps** — Full work, home, and Discord history in KV; `/activity` charts the last 30 Brisbane days
 
 ### Activity
@@ -98,6 +104,89 @@ A Cloudflare cron runs **every minute**. On a **five-minute sample bucket** it r
 - **Day boundaries** use `Australia/Brisbane`.
 - **Retention** is 365 days. Gaps between samples are capped at 15 minutes so outages do not inflate history.
 - **No backfill** — history starts when this feature is deployed.
+
+A third cron runs **every six hours** and mirrors the playlists listed in `src/lib/playlist-sync/config.ts`.
+
+## Playlist sync
+
+Apple Music stays the source of truth. Spotify is matched by ISRC, then by title, artist, and duration. YouTube Music has no ISRC lookup, so it matches on title, artist, and duration through the official YouTube Data API v3. Matches are cached in `LOCATION_KV`. Tracks that cannot be matched are listed on the status route and left out of the copy. A source playlist that fails to match every track does not wipe the target.
+
+### Secrets
+
+Set these with `wrangler secret put` (and in `.dev.vars` or `.env.local` for local dev). Do not commit the values.
+
+```bash
+wrangler secret put PLAYLIST_SYNC_ADMIN_SECRET
+wrangler secret put SPOTIFY_CLIENT_ID
+wrangler secret put SPOTIFY_CLIENT_SECRET
+wrangler secret put GOOGLE_CLIENT_ID
+wrangler secret put GOOGLE_CLIENT_SECRET
+```
+
+Apple Music signing secrets (`APPLE_MUSIC_TEAM_ID`, `APPLE_MUSIC_KEY_ID`, `APPLE_MUSIC_PRIVATE_KEY`) are reused. Library playlists also need the Music User Token already stored at `apple-music:user-token`.
+
+### Redirect URIs
+
+Register these exactly. Authorise against `https://zacchary.me`. Preview deployments use a different KV namespace, so a code granted there is not visible to production.
+
+| Service                   | Redirect URI                                             |
+| ------------------------- | -------------------------------------------------------- |
+| Spotify                   | `https://zacchary.me/api/playlist-sync/spotify/callback` |
+| Google (YouTube Data API) | `https://zacchary.me/api/playlist-sync/youtube/callback` |
+
+Spotify scopes: `playlist-read-private`, `playlist-modify-private`, `playlist-modify-public`.
+
+Google scope: `https://www.googleapis.com/auth/youtube`. Create an OAuth client of type Web application and enable the YouTube Data API v3.
+
+### Connect once
+
+```bash
+curl -s -X POST \
+  -H "Authorization: Bearer $PLAYLIST_SYNC_ADMIN_SECRET" \
+  https://zacchary.me/api/playlist-sync/spotify/start
+
+curl -s -X POST \
+  -H "Authorization: Bearer $PLAYLIST_SYNC_ADMIN_SECRET" \
+  https://zacchary.me/api/playlist-sync/youtube/start
+```
+
+Open the returned `url`, approve access, and stop when the page says the service is connected.
+
+### Add a playlist
+
+Edit `src/lib/playlist-sync/config.ts`:
+
+```ts
+export const playlistSyncSources = [
+  {
+    id: "late-night",
+    name: "Late night",
+    applePlaylistId: "p.yourLibraryPlaylistId",
+  },
+];
+```
+
+`applePlaylistId` is a library id (`p.…`) or a catalogue id (`pl.…`). Leave the Spotify and YouTube ids unset to create private playlists on the first sync that has a matched track. Created ids are stored in KV. Set `spotifyPlaylistId` or `youtubePlaylistId` to reuse an existing playlist instead.
+
+### Run and inspect
+
+```bash
+curl -s -X POST \
+  -H "Authorization: Bearer $PLAYLIST_SYNC_ADMIN_SECRET" \
+  https://zacchary.me/api/playlist-sync/run
+
+curl -s \
+  -H "Authorization: Bearer $PLAYLIST_SYNC_ADMIN_SECRET" \
+  https://zacchary.me/api/playlist-sync/status
+```
+
+To sync one configured playlist, post `{ "sourceId": "late-night" }`.
+
+### YouTube quota
+
+The default YouTube Data API project allows **100 `search.list` calls per day** (a separate bucket; 1 unit each) and **10,000 units per day** for other methods. `videos.list`, used once per search to read duration, costs **1 unit**. Adding, removing, or reordering a playlist item costs **50 units**. This sync keeps a local budget of 80 searches and 8,000 write units per Pacific day so one run cannot exhaust the project. Cached tracks do not spend a search. A large first mirror therefore takes more than one day, and YouTube order is applied only while write units remain (`partial: true` on the status report). Membership is preferred over a perfect reorder when the budget runs out.
+
+Tracks with no catalogue ISRC, karaoke or tribute uploads, and titles that differ by more than ten seconds of duration are left unmatched.
 
 ## 📁 Structure
 

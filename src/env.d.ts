@@ -11,6 +11,7 @@ declare global {
   }
 
   interface SiteKv {
+    delete: (key: string) => Promise<void>;
     get: (key: string) => Promise<string | null>;
     put: (key: string, value: string) => Promise<void>;
   }
@@ -54,7 +55,17 @@ declare global {
       APPLE_MUSIC_PRIVATE_KEY?: string;
       /** Optional dev-only Music User Token (production uses KV `apple-music:user-token`). */
       APPLE_MUSIC_USER_TOKEN?: string;
-      /** KV namespace for location status, listening recents, and listening history. */
+      /** Spotify app client id for playlist sync. */
+      SPOTIFY_CLIENT_ID?: string;
+      /** Spotify app client secret for playlist sync. */
+      SPOTIFY_CLIENT_SECRET?: string;
+      /** Google OAuth client id for YouTube playlist sync. */
+      GOOGLE_CLIENT_ID?: string;
+      /** Google OAuth client secret for YouTube playlist sync. */
+      GOOGLE_CLIENT_SECRET?: string;
+      /** Bearer token for /api/playlist-sync admin routes. */
+      PLAYLIST_SYNC_ADMIN_SECRET?: string;
+      /** KV namespace for location status, listening recents, listening history, and playlist sync. */
       LOCATION_KV?: SiteKv;
       /** SQLite-backed Durable Object containing the public activity feed. */
       ACTIVITY_FEED_STORE?: ActivityFeedStoreNamespace;
@@ -72,6 +83,11 @@ declare global {
     readonly APPLE_MUSIC_KEY_ID?: string;
     readonly APPLE_MUSIC_PRIVATE_KEY?: string;
     readonly APPLE_MUSIC_USER_TOKEN?: string;
+    readonly SPOTIFY_CLIENT_ID?: string;
+    readonly SPOTIFY_CLIENT_SECRET?: string;
+    readonly GOOGLE_CLIENT_ID?: string;
+    readonly GOOGLE_CLIENT_SECRET?: string;
+    readonly PLAYLIST_SYNC_ADMIN_SECRET?: string;
   }
 
   interface ImportMeta {

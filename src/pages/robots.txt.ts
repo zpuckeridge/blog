@@ -10,6 +10,7 @@ export const GET: APIRoute = () => {
 Allow: /
 Disallow: ${VIDEOS_INDEX_PATH}
 Disallow: ${VIDEO_PATH_PREFIX}
+Disallow: /api/playlist-sync
 
 Sitemap: ${baseUrl}/sitemap.xml
 `;

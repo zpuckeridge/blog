@@ -7,7 +7,7 @@
   "workers_dev": true,
 
   "triggers": {
-    "crons": ["* * * * *", "*/30 * * * *"],
+    "crons": ["* * * * *", "*/30 * * * *", "0 */6 * * *"],
   },
 
   "routes": [{ "pattern": "zacchary.me", "custom_domain": true }],

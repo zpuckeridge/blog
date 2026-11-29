@@ -1,5 +1,7 @@
 import { handle } from "@astrojs/cloudflare/handler";
 
+import { PLAYLIST_SYNC_CRON } from "@/lib/playlist-sync/limits";
+import { syncPlaylists } from "@/lib/playlist-sync/sync";
 import { recordAppleMusicRecent } from "@/lib/record-apple-music-recent";
 import { recordStatusSample } from "@/lib/status-history";
 
@@ -21,6 +23,23 @@ export default {
     }
 
     try {
+      if (_controller.cron === PLAYLIST_SYNC_CRON) {
+        const playlistResult = await syncPlaylists(
+          kv,
+          env,
+          _controller.scheduledTime
+        );
+        if (playlistResult.lockSkipped) {
+          console.log("Playlist sync skipped because another sync is running");
+        } else {
+          console.log(
+            `Playlist sync finished for ${playlistResult.playlists.length} playlist(s)`
+          );
+        }
+
+        return;
+      }
+
       if (_controller.cron === APPLE_MUSIC_CRON) {
         const appleResult = await recordAppleMusicRecent(
           kv,
