@@ -12,6 +12,7 @@ import type {
   OauthStateRecord,
   PlaylistSyncKv,
   PlaylistSyncReport,
+  PlaylistSyncSource,
   PlaylistTargets,
   SourceTrack,
   YoutubeQuotaState,
@@ -23,6 +24,8 @@ export const TARGETS_KEY = "playlist-sync:targets";
 export const LAST_RESULT_KEY = "playlist-sync:last-result";
 export const QUOTA_KEY = "playlist-sync:youtube-quota";
 export const LOCK_KEY = "playlist-sync:lock";
+export const CURSOR_KEY = "playlist-sync:cursor";
+export const LIBRARY_KEY = "playlist-sync:library";
 
 const OAUTH_STATE_PREFIX = "playlist-sync:oauth-state:";
 
@@ -233,4 +236,50 @@ export const parseLock = (raw: string | null): SyncLockRecord | null => {
   }
 
   return { owner: asString(record?.owner), startedAt };
+};
+
+/** Source id the next all-library batch starts at. Null starts at the top. */
+export const parseCursor = (raw: string | null): string | null =>
+  asString(asRecord(parseJson(raw))?.nextId);
+
+const sourceFromSnapshot = (value: unknown): PlaylistSyncSource | null => {
+  const record = asRecord(value);
+  const id = asString(record?.id);
+  const name = asString(record?.name);
+  const applePlaylistId = asString(record?.applePlaylistId);
+  if (!id || !name || !applePlaylistId) {
+    return null;
+  }
+
+  return {
+    applePlaylistId,
+    id,
+    name,
+    spotifyPlaylistId: asString(record?.spotifyPlaylistId) ?? undefined,
+    youtubePlaylistId: asString(record?.youtubePlaylistId) ?? undefined,
+  };
+};
+
+export interface LibrarySnapshot {
+  found: number;
+  playlists: PlaylistSyncSource[];
+}
+
+export const parseLibrarySnapshot = (
+  raw: string | null
+): LibrarySnapshot | null => {
+  const record = asRecord(parseJson(raw));
+  if (!record || !Array.isArray(record.playlists)) {
+    return null;
+  }
+
+  const playlists: PlaylistSyncSource[] = [];
+  for (const value of record.playlists) {
+    const source = sourceFromSnapshot(value);
+    if (source) {
+      playlists.push(source);
+    }
+  }
+
+  return { found: playlists.length, playlists };
 };

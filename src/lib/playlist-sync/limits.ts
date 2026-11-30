@@ -38,6 +38,12 @@ export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 /** Overlapping cron and manual runs wait until the previous sync is finished. */
 export const SYNC_LOCK_TTL_MS = 15 * 60 * 1000;
 
+/**
+ * Playlists mirrored on one all-library run. A small batch stays inside the
+ * lock above and the Workers outbound request limit.
+ */
+export const PLAYLIST_SYNC_BATCH_SIZE = 5;
+
 export const DURATION_CLOSE_MS = 3000;
 
 export const DURATION_REJECT_MS = 10_000;

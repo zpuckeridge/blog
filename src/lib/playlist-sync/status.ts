@@ -1,8 +1,15 @@
 import { APPLE_MUSIC_USER_TOKEN_KV_KEY } from "@/lib/apple-music-kv";
-import { readPlaylistSyncSources } from "@/lib/playlist-sync/config";
 import {
+  playlistSyncMode,
+  readPlaylistSyncSources,
+} from "@/lib/playlist-sync/config";
+import {
+  CURSOR_KEY,
   LAST_RESULT_KEY,
+  LIBRARY_KEY,
   LOCK_KEY,
+  parseCursor,
+  parseLibrarySnapshot,
   parseLock,
   parseQuota,
   parseSyncReport,
@@ -12,6 +19,7 @@ import {
   TARGETS_KEY,
   YOUTUBE_REFRESH_KEY,
 } from "@/lib/playlist-sync/kv";
+import { mergeLibrarySources } from "@/lib/playlist-sync/library";
 import {
   PLAYLIST_SYNC_CRON,
   SYNC_LOCK_TTL_MS,
@@ -20,13 +28,30 @@ import {
 } from "@/lib/playlist-sync/limits";
 import { quotaForDay, youtubeQuotaDay } from "@/lib/playlist-sync/quota";
 import type { PlaylistSyncEnv } from "@/lib/playlist-sync/sync";
-import type { PlaylistSyncKv } from "@/lib/playlist-sync/types";
+import type {
+  PlaylistSyncKv,
+  PlaylistSyncSource,
+  PlaylistTargets,
+} from "@/lib/playlist-sync/types";
 import { getSiteUrl } from "@/lib/site";
 
 export const SPOTIFY_CALLBACK_PATH = "/api/playlist-sync/spotify/callback";
 export const YOUTUBE_CALLBACK_PATH = "/api/playlist-sync/youtube/callback";
 
 const present = (value: string | undefined): boolean => Boolean(value?.trim());
+
+const sourceView = (
+  source: PlaylistSyncSource,
+  targets: PlaylistTargets
+): Record<string, unknown> => ({
+  applePlaylistId: source.applePlaylistId,
+  id: source.id,
+  name: source.name,
+  spotifyPlaylistId:
+    source.spotifyPlaylistId ?? targets[source.id]?.spotifyPlaylistId ?? null,
+  youtubePlaylistId:
+    source.youtubePlaylistId ?? targets[source.id]?.youtubePlaylistId ?? null,
+});
 
 export const missingPlaylistSyncSecrets = (env: PlaylistSyncEnv): string[] => {
   const missing: string[] = [];
@@ -68,6 +93,8 @@ export const buildPlaylistSyncStatus = async (
     quotaRaw,
     lastRaw,
     lockRaw,
+    cursorRaw,
+    libraryRaw,
   ] = await Promise.all([
     kv.get(SPOTIFY_REFRESH_KEY),
     kv.get(YOUTUBE_REFRESH_KEY),
@@ -76,9 +103,16 @@ export const buildPlaylistSyncStatus = async (
     kv.get(QUOTA_KEY),
     kv.get(LAST_RESULT_KEY),
     kv.get(LOCK_KEY),
+    kv.get(CURSOR_KEY),
+    kv.get(LIBRARY_KEY),
   ]);
   const { invalid, sources } = readPlaylistSyncSources();
   const targets = parseTargets(targetsRaw);
+  const snapshot = parseLibrarySnapshot(libraryRaw);
+  const activeSources =
+    playlistSyncMode === "all-library"
+      ? mergeLibrarySources(snapshot?.playlists ?? [], sources)
+      : sources;
   const day = youtubeQuotaDay(now);
   const quota = quotaForDay(parseQuota(quotaRaw), day);
   const lock = parseLock(lockRaw);
@@ -100,27 +134,18 @@ export const buildPlaylistSyncStatus = async (
       configured:
         present(env.GOOGLE_CLIENT_ID) && present(env.GOOGLE_CLIENT_SECRET),
     },
+    cursor: parseCursor(cursorRaw),
     invalidSources: invalid,
     lastResult: parseSyncReport(lastRaw),
     missingSecrets: missingPlaylistSyncSecrets(env),
+    mode: playlistSyncMode,
+    playlistsFound: activeSources.length,
     redirectUris: {
       spotify: `${site}${SPOTIFY_CALLBACK_PATH}`,
       youtube: `${site}${YOUTUBE_CALLBACK_PATH}`,
     },
     running: Boolean(lock && now - lock.startedAt < SYNC_LOCK_TTL_MS),
-    sources: sources.map((source) => ({
-      applePlaylistId: source.applePlaylistId,
-      id: source.id,
-      name: source.name,
-      spotifyPlaylistId:
-        source.spotifyPlaylistId ??
-        targets[source.id]?.spotifyPlaylistId ??
-        null,
-      youtubePlaylistId:
-        source.youtubePlaylistId ??
-        targets[source.id]?.youtubePlaylistId ??
-        null,
-    })),
+    sources: activeSources.map((source) => sourceView(source, targets)),
     spotify: {
       authorised: Boolean(spotifyRefresh?.trim()),
       configured:

@@ -5,8 +5,10 @@ import { secretsMatch } from "@/lib/playlist-sync/http";
 import {
   negativeMatch,
   positiveMatch,
+  CURSOR_KEY,
   LAST_RESULT_KEY,
   LOCK_KEY,
+  TARGETS_KEY,
 } from "@/lib/playlist-sync/kv";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
 import { syncPlaylists } from "@/lib/playlist-sync/sync";
@@ -104,6 +106,23 @@ describe("syncPlaylists", () => {
     assert.equal(report.playlists.length, 0);
     const stored = await kv.get(LAST_RESULT_KEY);
     assert.equal(stored?.includes("playlists"), true);
+  });
+
+  it("leaves stored targets in place when the library cannot be listed", async () => {
+    const kv = memoryKv();
+    await kv.put(
+      TARGETS_KEY,
+      JSON.stringify({ "old-playlist": { spotifyPlaylistId: "sp-1" } })
+    );
+    const report = await syncPlaylists(kv, {}, 1_700_000_000_000);
+    assert.equal(report.playlists.length, 0);
+    assert.equal(
+      report.invalidSources.some((item) => item.includes("Music User Token")),
+      true
+    );
+    const storedTargets = await kv.get(TARGETS_KEY);
+    assert.equal(storedTargets?.includes("sp-1"), true);
+    assert.equal(await kv.get(CURSOR_KEY), null);
   });
 
   it("skips while another sync holds the lock", async () => {

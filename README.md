@@ -71,7 +71,7 @@ For `astro dev` / `wrangler dev`, put **VIDEO_PASSWORD** and **LOCATION_WEBHOOK_
 - **Discord status** — Lanyard (REST + WebSocket on the client)
 - **Apple Music** — Now playing comes from Discord activity via Lanyard. Play history and the homepage recent list come from the half-hourly Apple Music poll, using the Music User Token in KV (`apple-music:user-token`). Stored plays keep a `source` field (`lanyard` for older rows, `apple` for the poll). Apple Music user tokens expire after roughly six months; restore the removed `/music/connect` flow from git history, re-authorise once, then remove it again—or set `APPLE_MUSIC_USER_TOKEN` locally and write KV via Wrangler.
 - **Music history** — `/music` shows monthly stats and up to 1,000 plays for the selected month; the full log and monthly aggregates (`listening:stats` in KV) keep every play. Genres come from Apple’s API on ingest. Backfill: `POST /api/listening/backfill` with batched `offset=` (Bearer `RHYTHMS_WEBHOOK_SECRET`); use `?rebuild=stats` to rebuild stats only.
-- **Playlist sync** — One-way mirror of selected Apple Music playlists to private Spotify and YouTube Music playlists. Apple Music is the source of truth. Configure sources in `src/lib/playlist-sync/config.ts`. A cron runs every six hours (`0 */6 * * *`). Manual run and status live at `/api/playlist-sync` and require `Authorization: Bearer PLAYLIST_SYNC_ADMIN_SECRET`. Refresh tokens are stored in `LOCATION_KV` and are never written to the repo. See [Playlist sync](#playlist-sync) below.
+- **Playlist sync** — One-way mirror of the Apple Music library to private Spotify and YouTube Music playlists. Apple Music is the source of truth. The default mode lists every library playlist. A cron runs every six hours (`0 */6 * * *`) and syncs a small batch each time. Manual run and status live at `/api/playlist-sync` and require `Authorization: Bearer PLAYLIST_SYNC_ADMIN_SECRET`. Refresh tokens are stored in `LOCATION_KV` and are never written to the repo. Full workflow: [docs/playlist-sync.md](docs/playlist-sync.md).
 - **Status history heatmaps** — Full work, home, and Discord history in KV; `/activity` charts the last 30 Brisbane days
 
 ### Activity
@@ -105,11 +105,13 @@ A Cloudflare cron runs **every minute**. On a **five-minute sample bucket** it r
 - **Retention** is 365 days. Gaps between samples are capped at 15 minutes so outages do not inflate history.
 - **No backfill** — history starts when this feature is deployed.
 
-A third cron runs **every six hours** and mirrors the playlists listed in `src/lib/playlist-sync/config.ts`.
+A third cron runs **every six hours** and mirrors Apple Music library playlists. See [docs/playlist-sync.md](docs/playlist-sync.md).
 
 ## Playlist sync
 
-Apple Music stays the source of truth. Spotify is matched by ISRC, then by title, artist, and duration. YouTube Music has no ISRC lookup, so it matches on title, artist, and duration through the official YouTube Data API v3. Matches are cached in `LOCATION_KV`. Tracks that cannot be matched are listed on the status route and left out of the copy. A source playlist that fails to match every track does not wipe the target.
+Apple Music stays the source of truth. Spotify is matched by ISRC, then by title, artist, and duration. YouTube Music has no ISRC lookup, so it matches on title, artist, and duration through the official YouTube Data API v3. Matches are cached in `LOCATION_KV`. Tracks that cannot be matched are listed on the status route and left out of the copy. A source playlist that fails to match every track does not wipe the target. Mirrors are private and are never deleted.
+
+The steps below are the short version. Setup, the batching cursor, quota, and troubleshooting are in [docs/playlist-sync.md](docs/playlist-sync.md).
 
 ### Secrets
 
@@ -136,7 +138,7 @@ Register these exactly. Authorise against `https://zacchary.me`. Preview deploym
 
 Spotify scopes: `playlist-read-private`, `playlist-modify-private`, `playlist-modify-public`.
 
-Google scope: `https://www.googleapis.com/auth/youtube`. Create an OAuth client of type Web application and enable the YouTube Data API v3.
+Google scope: `https://www.googleapis.com/auth/youtube`. Enable YouTube Data API v3, create a Web application client, and set the consent screen to External and Testing with the account as a test user. Internal fails with `org_internal` for Gmail accounts. Details are in [docs/playlist-sync.md](docs/playlist-sync.md).
 
 ### Connect once
 
@@ -152,9 +154,9 @@ curl -s -X POST \
 
 Open the returned `url`, approve access, and stop when the page says the service is connected.
 
-### Add a playlist
+### Config
 
-Edit `src/lib/playlist-sync/config.ts`:
+`playlistSyncMode` in `src/lib/playlist-sync/config.ts` defaults to `all-library`, which mirrors every library playlist. Set it to `configured` to mirror only `playlistSyncSources`. `excludeApplePlaylistIds` skips Apple ids during discovery. A hand-listed source still wins.
 
 ```ts
 export const playlistSyncSources = [
@@ -180,7 +182,7 @@ curl -s \
   https://zacchary.me/api/playlist-sync/status
 ```
 
-To sync one configured playlist, post `{ "sourceId": "late-night" }`.
+A run with no body syncs the next batch of about five playlists. To sync one playlist without moving the cursor, post `{ "sourceId": "late-night" }`.
 
 ### YouTube quota
 
