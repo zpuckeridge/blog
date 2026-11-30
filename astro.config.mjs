@@ -9,6 +9,7 @@ const reactNodeEnv = process.argv.includes("build")
   ? "production"
   : "development";
 const isDevCommand = process.argv.includes("dev");
+const assetRevision = new Date().toISOString();
 
 // https://astro.build/config
 export default defineConfig({
@@ -33,6 +34,8 @@ export default defineConfig({
     define: {
       /** Keep React's jsx-dev-runtime in development mode during `astro dev`. */
       "process.env.NODE_ENV": JSON.stringify(reactNodeEnv),
+      /** Busts the worker HTML cache on every production build. */
+      __ASSET_REVISION__: JSON.stringify(assetRevision),
     },
     optimizeDeps: {
       include: [

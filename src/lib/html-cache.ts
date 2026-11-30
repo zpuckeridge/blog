@@ -1,10 +1,32 @@
 import { isProtectedVideoPath } from "@/lib/video-paths";
 
-export const HTML_CACHE_CONTROL =
-  "public, max-age=0, must-revalidate, s-maxage=3600, stale-while-revalidate=86400";
+/**
+ * HTML that links hashed CSS must not sit in the CDN. `s-maxage` on
+ * Cache-Control is what the edge actually stores; a no-store CDN header does
+ * not override it. The Cache API copy uses {@link WORKER_HTML_CACHE_CONTROL}
+ * and is keyed by asset revision, so a deploy cannot replay a deleted stylesheet.
+ */
+export const HTML_CACHE_CONTROL = "no-store";
 
-export const CDN_CACHE_CONTROL =
-  "public, s-maxage=3600, stale-while-revalidate=86400";
+export const CDN_CACHE_CONTROL = "no-store";
+
+/** Freshness for `caches.default` only. Never send this to the browser or CDN. */
+export const WORKER_HTML_CACHE_CONTROL = "public, s-maxage=3600";
+
+declare const __ASSET_REVISION__: string | undefined;
+
+/** Changes on every production build. Dev and tests have no baked revision. */
+export const currentAssetRevision = (): string =>
+  typeof __ASSET_REVISION__ === "string" && __ASSET_REVISION__.length > 0
+    ? __ASSET_REVISION__
+    : "dev";
+
+/** Worker cache key. The visitor-facing URL stays unchanged. */
+export const htmlCacheKey = (request: Request, revision: string): Request => {
+  const url = new URL(request.url);
+  url.searchParams.set("__asset", revision);
+  return new Request(url, { method: "GET" });
+};
 
 const CHARSET_TAG = /<meta\b[^>]*\bcharset\s*=\s*["']?utf-8["']?[^>]*>/giu;
 
