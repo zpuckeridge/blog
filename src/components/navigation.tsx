@@ -101,16 +101,10 @@ const Navigation = ({ pathname }: NavigationProps) => {
             aria-keyshortcuts="0"
             aria-label="Menu"
             className={cn(
-              "hidden items-center gap-2 px-1 text-muted-foreground transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground md:inline-flex",
+              "hidden items-center px-1 text-muted-foreground transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground md:inline-flex",
               menuEase
             )}
           >
-            <span
-              aria-hidden="true"
-              className="w-3 shrink-0 tabular-nums text-muted-foreground"
-            >
-              0
-            </span>
             <RxHamburgerMenu aria-hidden="true" className="size-4" />
           </Menu.Trigger>
           <Menu.Portal>
@@ -207,9 +201,6 @@ const Navigation = ({ pathname }: NavigationProps) => {
             menuEase
           )}
         >
-          <span aria-hidden="true" className="tabular-nums">
-            0
-          </span>
           <RxHamburgerMenu aria-hidden="true" className="size-4" />
           Menu
         </Drawer.Trigger>
