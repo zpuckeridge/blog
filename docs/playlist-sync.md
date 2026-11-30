@@ -8,11 +8,13 @@ Each run reads playlists from Apple Music and writes the matched tracks to Spoti
 
 - **Source.** In `all-library` mode (the default) the run lists every playlist in the Apple Music library, including editorial playlists saved to the library. Hand-listed rows in `playlistSyncSources` still apply and win when the Apple id is the same.
 - **Targets.** Spotify and YouTube Music. A missing target is created as a private playlist on the first sync that has a matched track. The new id is stored in KV and reused.
-- **Cron.** `0 */6 * * *`, every six hours, on production only. Preview deployments do not run it.
-- **Batch.** `all-library` syncs about five playlists per run, then stops. A full pass of a large library takes several runs. One playlist at a time can still be requested with `sourceId`.
-- **Cursor.** KV key `playlist-sync:cursor` stores the source id the next full run starts at. It moves forward after each playlist in the batch, not only at the end. The last batch in a cycle can be shorter than five. The cursor then returns to the first playlist. A playlist that has left Apple Music is skipped. Its mirror and its KV target are left in place.
-- **Lock.** `playlist-sync:lock` lasts 15 minutes. The run route takes it, starts the batch, and returns straight away. A second cron or manual run waits it out (`409` from the run route). The lock is released when the batch finishes or throws. If the platform stops the background work first, the lock expires on its own. The batch size keeps a run inside that lock and inside the Workers outbound request limit.
-- **Progress.** After each playlist the batch writes `playlist-sync:last-result` and, for a full run, `playlist-sync:cursor`. A run that is cut off keeps the playlists it finished. The next run continues from the saved cursor.
+- **Cron.** `0 */6 * * *`, every six hours, on production only. Preview deployments do not run it. This scheduled handler does all of the syncing.
+- **Manual run.** `POST /api/playlist-sync/run` does not sync in the request. It stores `playlist-sync:run-requested` and returns `202` with `{ "queued": true, "nextScheduledRun" }`. It does not take the lock. The next cron performs the sync and clears the flag. `409` means a sync is already running.
+- **Batch.** `all-library` aims for about five playlists per run. A large playlist can take the whole run. The rest wait. One playlist can be queued with `sourceId`. That cron syncs only that playlist and does not move the cursor. If it is still unfinished, the flag stays so the following cron continues it.
+- **Cursor.** KV key `playlist-sync:cursor` stores the source id the next full run starts at. It moves forward after each playlist that finished, not only at the end. The last batch in a cycle can be shorter than five. The cursor then returns to the first playlist. If a playlist is only partly mirrored, the cursor stays on it. A playlist that has left Apple Music is skipped. Its mirror and its KV target are left in place.
+- **Lock.** `playlist-sync:lock` lasts 15 minutes and is taken only by the cron. The run renews it while a large playlist is in progress, so a second run cannot start after 15 minutes and overlap it. The lock is released when the run finishes or throws. `POST /run` never leaves a lock behind.
+- **Large playlists.** Apple track reads continue past 2,000 tracks, up to 25,000 (250 pages of 100). A library playlist such as Favourite Songs is read in full. The run stops about 12 minutes in, before the scheduled handler is cancelled, and leaves the cursor on that playlist. Spotify writes are chunks of at most 100 tracks. A `429` or `5xx` is tried a few times. `Retry-After` is honoured; otherwise the wait doubles, up to 8 seconds. Progress is saved after each chunk. The next run appends the remaining tracks instead of replacing the playlist from the start.
+- **Progress.** KV key `playlist-sync:work:<source id>` holds the in-progress playlist: Apple tracks read so far, the next Apple page, matched ids, and how many Spotify ids are already written. After each finished playlist the run writes `playlist-sync:last-result` and, for a full run, the cursor. A playlist that will continue has `deferred: true` on that report. The work record is removed when the mirror finishes.
 - **Slug.** A discovered playlist gets a stable lowercase id: the first 32 hex characters of the SHA-256 of its Apple id. Renaming the playlist in Apple Music does not change the id. A hand-listed source keeps its own id.
 
 Other KV keys in `LOCATION_KV`:
@@ -24,6 +26,8 @@ Other KV keys in `LOCATION_KV`:
 | `playlist-sync:targets`               | Created Spotify and YouTube playlist ids, keyed by source id. Never pruned. |
 | `playlist-sync:library`               | Last library list (id, name, Apple id) for the status route                 |
 | `playlist-sync:last-result`           | Last sync report                                                            |
+| `playlist-sync:run-requested`         | Manual run waiting for the next cron. Holds an optional source id.          |
+| `playlist-sync:work:<source id>`      | Unfinished playlist. Tracks read, matches, and Spotify chunks written.      |
 | `playlist-sync:youtube-quota`         | Local YouTube search and write counts for the Pacific day                   |
 | `playlist-sync:oauth-state:…`         | Sign-in state. Expires after 10 minutes.                                    |
 | `playlist-sync:match:…`               | Cached track matches                                                        |
@@ -43,14 +47,14 @@ The secret is compared in constant time. A wrong or missing bearer token is `401
 
 The callback routes are browser redirects from Spotify or Google. They do not use the bearer secret. They check the `state` saved at start.
 
-| Method | Path                                  | Who calls it                                                                    |
-| ------ | ------------------------------------- | ------------------------------------------------------------------------------- |
-| `POST` | `/api/playlist-sync/spotify/start`    | Admin. Returns a Spotify authorise URL.                                         |
-| `GET`  | `/api/playlist-sync/spotify/callback` | Spotify, after the account holder approves.                                     |
-| `POST` | `/api/playlist-sync/youtube/start`    | Admin. Returns a Google authorise URL.                                          |
-| `GET`  | `/api/playlist-sync/youtube/callback` | Google, after the account holder approves.                                      |
-| `POST` | `/api/playlist-sync/run`              | Admin. Takes the lock and returns `202`. The batch continues in the background. |
-| `GET`  | `/api/playlist-sync/status`           | Admin. Mode, count, cursor, names, target ids.                                  |
+| Method | Path                                  | Who calls it                                                   |
+| ------ | ------------------------------------- | -------------------------------------------------------------- |
+| `POST` | `/api/playlist-sync/spotify/start`    | Admin. Returns a Spotify authorise URL.                        |
+| `GET`  | `/api/playlist-sync/spotify/callback` | Spotify, after the account holder approves.                    |
+| `POST` | `/api/playlist-sync/youtube/start`    | Admin. Returns a Google authorise URL.                         |
+| `GET`  | `/api/playlist-sync/youtube/callback` | Google, after the account holder approves.                     |
+| `POST` | `/api/playlist-sync/run`              | Admin. Queues a run and returns `202`. The cron does the sync. |
+| `GET`  | `/api/playlist-sync/status`           | Admin. Mode, count, cursor, names, target ids.                 |
 
 Authorise against `https://zacchary.me`. A preview deployment uses a different KV namespace, so a code granted there is not visible to production.
 
@@ -119,20 +123,24 @@ curl -s \
   https://zacchary.me/api/playlist-sync/status
 ```
 
-A run with an empty body answers `202` and `{ "started": true }` as soon as the lock is taken. The next batch of about five playlists continues in the background. It does not walk the whole library in that request. Poll status for `running`, `cursor`, and `lastResult`. `lastResult` and `cursor` update after each playlist, so a batch that stops early still leaves what it finished.
+A run with an empty body answers `202` and `{ "queued": true, "nextScheduledRun": "<ISO-8601>" }`. `nextScheduledRun` is the next `0 */6 * * *` fire in UTC. Nothing is synced in that request, and no lock is taken. The cron copies the next batch. It does not walk the whole library in one go. Poll status for `queued`, `running`, `cursor`, and `lastResult`. `lastResult` and `cursor` update as each playlist finishes. A playlist that stops early has `deferred: true` and the cursor stays on it. The next cron continues that playlist, including Spotify chunks already written.
 
-To sync one playlist without moving the cursor, post `{ "sourceId": "<id>" }`. That run is backgrounded the same way. The id is the slug or the hand-listed id from `sources` on the status payload. The response is still `202` and `{ "started": true }`.
+To queue one playlist without moving the cursor, post `{ "sourceId": "<id>" }`. The id is the slug or the hand-listed id from `sources` on the status payload. The response is still `202` and `{ "queued": true, "nextScheduledRun": "<ISO-8601>" }`. The next cron syncs that playlist. If it does not finish, the request flag stays so the following cron continues it. An empty body queues the normal batch, which the cron already runs, and that flag is cleared once the run has started.
 
 Status includes:
 
 - `mode` — `all-library` or `configured`
 - `playlistsFound` — how many playlists are in `sources`
 - `cursor` — the source id the next full run starts at, or null
+- `queued` — true when a manual run is waiting for the cron
+- `queuedSourceId` — the queued playlist id, or null for the normal batch
+- `nextScheduledRun` — when the cron next fires, UTC
+- `running` — true only while the cron holds the lock
 - `sources` — each playlist’s `name`, `id`, `applePlaylistId`, `spotifyPlaylistId`, and `youtubePlaylistId`
 
 Until the first successful library read, `sources` is only the hand list. After that it is the stored library list, with any newer hand-listed playlist added. Target ids come from the hand list when set, otherwise from `playlist-sync:targets`.
 
-`409` and `{ "started": false }` mean a sync is already running. The cron uses the same batch, including the save after each playlist, and waits for it to finish.
+`409` and `{ "queued": false }` mean a sync is already running. The cron uses the same batch and the same saved progress, and waits until the lock is released.
 
 ## YouTube quota
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { afterEach, describe, it } from "node:test";
 
+import { APPLE_MUSIC_USER_TOKEN_KV_KEY } from "@/lib/apple-music-kv";
 import { secretsMatch } from "@/lib/playlist-sync/http";
 import {
   negativeMatch,
@@ -9,9 +10,17 @@ import {
   LAST_RESULT_KEY,
   LOCK_KEY,
   QUOTA_KEY,
+  RUN_REQUEST_KEY,
+  SPOTIFY_REFRESH_KEY,
   TARGETS_KEY,
+  workKey,
 } from "@/lib/playlist-sync/kv";
+import { playlistSlugFromAppleId } from "@/lib/playlist-sync/library";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
+import {
+  nextPlaylistSyncRun,
+  queuePlaylistSync,
+} from "@/lib/playlist-sync/schedule";
 import {
   beginPlaylistSync,
   syncPlaylists,
@@ -155,6 +164,7 @@ describe("syncPlaylists", () => {
       appleCount: 1,
       appleError: null,
       appleTruncated: false,
+      deferred: false,
       id: "one",
       name: "One",
       spotify: {
@@ -236,6 +246,282 @@ describe("syncPlaylists", () => {
     const report = await syncPlaylists(kv, {}, now);
     assert.equal(report.lockSkipped, true);
     assert.equal(await kv.get(LAST_RESULT_KEY), null);
+  });
+});
+
+const appleSigningEnv = async (): Promise<{
+  APPLE_MUSIC_KEY_ID: string;
+  APPLE_MUSIC_PRIVATE_KEY: string;
+  APPLE_MUSIC_TEAM_ID: string;
+}> => {
+  const key = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign"]
+  );
+  const pkcs8 = await crypto.subtle.exportKey("pkcs8", key.privateKey);
+  const bytes = new Uint8Array(pkcs8);
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCodePoint(byte);
+  }
+
+  return {
+    APPLE_MUSIC_KEY_ID: "KEYID12345",
+    APPLE_MUSIC_PRIVATE_KEY: `-----BEGIN PRIVATE KEY-----\n${btoa(binary)}\n-----END PRIVATE KEY-----`,
+    APPLE_MUSIC_TEAM_ID: "TEAMID1234",
+  };
+};
+
+const songPage = (id: string, next: string | null): unknown => ({
+  data: [
+    {
+      attributes: {
+        artistName: "Khruangbin",
+        durationInMillis: 180_000,
+        isrc: "USRC17607839",
+        name: "Zionsville",
+      },
+      id,
+      type: "library-songs",
+    },
+  ],
+  next,
+});
+
+describe("manual runs", () => {
+  it("queues the next cron without taking the lock", async () => {
+    const kv = memoryKv();
+    const now = Date.UTC(2026, 10, 30, 5, 59, 0);
+    const queued = await queuePlaylistSync(kv, now, "favourite-songs");
+    assert.equal(queued.queued, true);
+    assert.equal(queued.nextScheduledRun, "2026-11-30T06:00:00.000Z");
+    assert.equal(await kv.get(LOCK_KEY), null);
+    const request = await kv.get(RUN_REQUEST_KEY);
+    assert.equal(request?.includes("favourite-songs"), true);
+  });
+
+  it("names the following cron when the request lands on a boundary", () => {
+    assert.equal(
+      nextPlaylistSyncRun(Date.UTC(2026, 10, 30, 6, 0, 0)),
+      "2026-11-30T12:00:00.000Z"
+    );
+    assert.equal(
+      nextPlaylistSyncRun(Date.UTC(2026, 10, 30, 23, 30, 0)),
+      "2026-12-01T00:00:00.000Z"
+    );
+    assert.equal(
+      nextPlaylistSyncRun(Date.UTC(2026, 10, 30, 0, 0, 0)),
+      "2026-11-30T06:00:00.000Z"
+    );
+  });
+
+  it("refuses to queue while a sync holds the lock", async () => {
+    const kv = memoryKv();
+    const now = Date.UTC(2026, 10, 30, 5, 59, 0);
+    await queuePlaylistSync(kv, now, "favourite-songs");
+    await kv.put(LOCK_KEY, JSON.stringify({ owner: "cron", startedAt: now }));
+    const busy = await queuePlaylistSync(kv, now, "other");
+    assert.equal(busy.queued, false);
+    const request = await kv.get(RUN_REQUEST_KEY);
+    assert.equal(request?.includes("favourite-songs"), true);
+    assert.equal(request?.includes("other"), false);
+  });
+
+  it("clears a queued batch when the cron runs", async () => {
+    const kv = memoryKv();
+    await queuePlaylistSync(kv, 1_700_000_000_000);
+    const report = await syncPlaylists(kv, {}, 1_700_000_000_000);
+    assert.equal(report.lockSkipped, false);
+    assert.equal(await kv.get(RUN_REQUEST_KEY), null);
+    assert.equal(await kv.get(LOCK_KEY), null);
+  });
+
+  it("keeps a queued request when the lock is already held", async () => {
+    const kv = memoryKv();
+    const now = 1_700_000_000_000;
+    await queuePlaylistSync(kv, now, "favourite-songs");
+    await kv.put(LOCK_KEY, JSON.stringify({ owner: "cron", startedAt: now }));
+    const report = await syncPlaylists(kv, {}, now);
+    assert.equal(report.lockSkipped, true);
+    const request = await kv.get(RUN_REQUEST_KEY);
+    assert.equal(request?.includes("favourite-songs"), true);
+  });
+});
+
+describe("large playlists", () => {
+  const originalFetch = globalThis.fetch;
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+  });
+
+  it("leaves the cursor on the current playlist when the time budget is already spent", async () => {
+    const kv = memoryKv();
+    await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+    const urls: string[] = [];
+    globalThis.fetch = (input) => {
+      const url = String(input);
+      urls.push(url);
+      return Promise.resolve(
+        Response.json({
+          data: [
+            {
+              attributes: { canEdit: true, name: "Favourite Songs" },
+              id: "p.fav",
+              type: "library-playlists",
+            },
+          ],
+        })
+      );
+    };
+
+    const env = await appleSigningEnv();
+    const report = await syncPlaylists(kv, env, 1_700_000_000_000, undefined, {
+      clock: () => 10,
+      deadlineMs: 1,
+    });
+    const slug = await playlistSlugFromAppleId("p.fav");
+    assert.equal(report.playlists.length, 0);
+    assert.equal(await kv.get(LOCK_KEY), null);
+    const cursor = await kv.get(CURSOR_KEY);
+    assert.equal(cursor?.includes(slug), true);
+    assert.equal(
+      urls.some((url) => url.includes("/tracks")),
+      false
+    );
+  });
+
+  it("renews the lock while Apple pages are read", async () => {
+    const kv = memoryKv();
+    await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+    const now = 1_700_000_000_000;
+    let time = now;
+    const seen: number[] = [];
+    globalThis.fetch = async (input) => {
+      const url = String(input);
+      if (url.includes("/tracks")) {
+        const raw = await kv.get(LOCK_KEY);
+        const startedAt = JSON.parse(raw ?? "{}").startedAt as number;
+        seen.push(startedAt);
+        const page = seen.length;
+        time += 61_000;
+        return Response.json(
+          songPage(
+            `i.${page}`,
+            page === 1
+              ? "/v1/me/library/playlists/p.fav/tracks?offset=100"
+              : null
+          )
+        );
+      }
+
+      return Response.json({
+        data: [
+          {
+            attributes: { canEdit: true, name: "Favourite Songs" },
+            id: "p.fav",
+            type: "library-playlists",
+          },
+        ],
+      });
+    };
+
+    const env = await appleSigningEnv();
+    await syncPlaylists(kv, env, now, undefined, { clock: () => time });
+    assert.equal(seen.length, 2);
+    assert.ok(seen[1] !== undefined && seen[0] !== undefined);
+    assert.ok((seen[1] ?? 0) > (seen[0] ?? 0));
+    assert.equal(await kv.get(LOCK_KEY), null);
+  });
+
+  it("appends the remaining Spotify chunks instead of replacing the playlist", async () => {
+    const kv = memoryKv();
+    await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+    await kv.put(SPOTIFY_REFRESH_KEY, "refresh-token");
+    const slug = await playlistSlugFromAppleId("p.fav");
+    const spotifyIds = Array.from(
+      { length: 150 },
+      (_unused, index) => `track-${index}`
+    );
+    await kv.put(
+      TARGETS_KEY,
+      JSON.stringify({ [slug]: { spotifyPlaylistId: "sp-fav" } })
+    );
+    await kv.put(
+      workKey(slug),
+      JSON.stringify({
+        appleComplete: true,
+        appleNext: null,
+        applePlaylistId: "p.fav",
+        appleTruncated: false,
+        catalogPending: false,
+        matchedThrough: 1,
+        sourceId: slug,
+        spotifyDone: false,
+        spotifyIds,
+        spotifyUnmatched: [],
+        spotifyUnmatchedCount: 0,
+        spotifyWritten: 100,
+        tracks: [
+          {
+            album: null,
+            appleId: "i.1",
+            artist: "Khruangbin",
+            catalogId: null,
+            durationMs: 180_000,
+            isrc: "USRC17607839",
+            title: "Zionsville",
+          },
+        ],
+        updatedAt: 1,
+        youtubeDone: false,
+        youtubeIds: [],
+        youtubeUnmatched: [],
+        youtubeUnmatchedCount: 0,
+      })
+    );
+
+    const writes: { count: number; method: string }[] = [];
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.includes("accounts.spotify.com")) {
+        return Promise.resolve(Response.json({ access_token: "access" }));
+      }
+
+      if (url.includes("/items")) {
+        const body = JSON.parse(String(init?.body)) as { uris: string[] };
+        writes.push({ count: body.uris.length, method });
+        return Promise.resolve(Response.json({ snapshot_id: "snap" }));
+      }
+
+      return Promise.resolve(
+        Response.json({
+          data: [
+            {
+              attributes: { canEdit: true, name: "Favourite Songs" },
+              id: "p.fav",
+              type: "library-playlists",
+            },
+          ],
+        })
+      );
+    };
+
+    const env = await appleSigningEnv();
+    const report = await syncPlaylists(
+      kv,
+      { ...env, SPOTIFY_CLIENT_ID: "client", SPOTIFY_CLIENT_SECRET: "secret" },
+      1_700_000_000_000,
+      undefined,
+      { pause: () => Promise.resolve() }
+    );
+    assert.equal(report.playlists[0]?.deferred, false);
+    assert.equal(report.playlists[0]?.spotify.wrote, true);
+    assert.deepEqual(writes, [{ count: 50, method: "POST" }]);
+    assert.equal(await kv.get(workKey(slug)), null);
+    assert.equal(await kv.get(LOCK_KEY), null);
   });
 });
 

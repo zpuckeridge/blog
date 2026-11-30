@@ -76,10 +76,34 @@ export interface PlaylistSyncResult {
   appleCount: number;
   appleError: string | null;
   appleTruncated: boolean;
+  /** True when this playlist continues on a later cron run. */
+  deferred: boolean;
   id: string;
   name: string;
   spotify: ServiceSyncResult;
   youtube: ServiceSyncResult;
+}
+
+/** In-progress mirror for one playlist. The next cron continues from here. */
+export interface PlaylistWork {
+  appleComplete: boolean;
+  appleNext: string | null;
+  applePlaylistId: string;
+  appleTruncated: boolean;
+  catalogPending: boolean;
+  matchedThrough: number;
+  sourceId: string;
+  spotifyDone: boolean;
+  spotifyIds: string[];
+  spotifyUnmatched: UnmatchedTrack[];
+  spotifyUnmatchedCount: number;
+  spotifyWritten: number;
+  tracks: SourceTrack[];
+  updatedAt: number;
+  youtubeDone: boolean;
+  youtubeIds: string[];
+  youtubeUnmatched: UnmatchedTrack[];
+  youtubeUnmatchedCount: number;
 }
 
 export interface PlaylistSyncReport {

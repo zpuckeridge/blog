@@ -154,6 +154,10 @@ describe("playlist sync status", () => {
     assert.equal(status.mode, "all-library");
     assert.equal(status.playlistsFound, 2);
     assert.equal(status.cursor, "f");
+    assert.equal(status.queued, false);
+    assert.equal(status.queuedSourceId, null);
+    assert.equal(status.nextScheduledRun, "2023-11-15T00:00:00.000Z");
+    assert.equal(status.running, false);
     assert.deepEqual(status.sources, [
       {
         applePlaylistId: "p.one",

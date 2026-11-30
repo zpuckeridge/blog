@@ -6,6 +6,7 @@ import {
   readSpotifyTrackIds,
   writeSpotifyTrackIds,
 } from "@/lib/playlist-sync/spotify-api";
+import type { SpotifyWriteOptions } from "@/lib/playlist-sync/spotify-api";
 import type {
   PlaylistSyncKv,
   PlaylistSyncSource,
@@ -57,19 +58,31 @@ const rememberTarget = async (
   await kv.put(TARGETS_KEY, JSON.stringify(targets));
 };
 
+export interface SpotifyMirrorHooks extends SpotifyWriteOptions {
+  /** Ids already stored on Spotify for this attempt. Append from here. */
+  written?: number;
+}
+
+const playlistIdFor = (
+  source: PlaylistSyncSource,
+  targets: PlaylistTargets
+): string =>
+  source.spotifyPlaylistId?.trim() ||
+  targets[source.id]?.spotifyPlaylistId ||
+  "";
+
 export const mirrorSpotify = async (
   kv: PlaylistSyncKv,
   targets: PlaylistTargets,
   source: PlaylistSyncSource,
   accessToken: string,
   desiredIds: readonly string[],
-  unmatched: readonly UnmatchedTrack[]
+  unmatched: readonly UnmatchedTrack[],
+  hooks?: SpotifyMirrorHooks
 ): Promise<ServiceSyncResult> => {
   const base = emptyServiceResult("ok");
-  let playlistId =
-    source.spotifyPlaylistId?.trim() ||
-    targets[source.id]?.spotifyPlaylistId ||
-    "";
+  let playlistId = playlistIdFor(source, targets);
+  const resumed = (hooks?.written ?? 0) > 0 && playlistId.length > 0;
 
   if (!playlistId && desiredIds.length === 0) {
     return withUnmatched(
@@ -79,13 +92,37 @@ export const mirrorSpotify = async (
   }
 
   if (!playlistId) {
-    playlistId = await createSpotifyPlaylist(accessToken, source.name);
+    playlistId = await createSpotifyPlaylist(accessToken, source.name, hooks);
     await rememberTarget(
       kv,
       targets,
       source.id,
       "spotifyPlaylistId",
       playlistId
+    );
+  }
+
+  if (resumed) {
+    const start = Math.min(desiredIds.length, hooks?.written ?? 0);
+    if (start >= desiredIds.length) {
+      return withUnmatched(
+        { ...base, playlistId, wrote: start > 0 },
+        unmatched
+      );
+    }
+
+    await writeSpotifyTrackIds(accessToken, playlistId, desiredIds, undefined, {
+      ...hooks,
+      startIndex: start,
+    });
+    return withUnmatched(
+      {
+        ...base,
+        added: desiredIds.length - start,
+        playlistId,
+        wrote: true,
+      },
+      unmatched
     );
   }
 
@@ -99,7 +136,10 @@ export const mirrorSpotify = async (
     return withUnmatched({ ...base, playlistId, skippedWipe: true }, unmatched);
   }
 
-  await writeSpotifyTrackIds(accessToken, playlistId, desiredIds, current);
+  await writeSpotifyTrackIds(accessToken, playlistId, desiredIds, current, {
+    ...hooks,
+    startIndex: 0,
+  });
   return withUnmatched(
     {
       ...base,

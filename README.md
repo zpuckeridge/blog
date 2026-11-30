@@ -182,7 +182,7 @@ curl -s \
   https://zacchary.me/api/playlist-sync/status
 ```
 
-A run with no body answers `202` and `{ "started": true }`, then syncs the next batch of about five playlists in the background. Read `cursor` and `lastResult` from status. To sync one playlist without moving the cursor, post `{ "sourceId": "late-night" }`. That answer is `202` as well.
+A run with no body answers `202` and `{ "queued": true, "nextScheduledRun": "<ISO-8601>" }`. The next cron (`0 */6 * * *`) syncs the next batch. The request does not sync on its own. Read `queued`, `cursor`, and `lastResult` from status. To queue one playlist without moving the cursor, post `{ "sourceId": "late-night" }`. That answer is `202` as well.
 
 ### YouTube quota
 

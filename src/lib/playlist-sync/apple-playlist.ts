@@ -9,6 +9,7 @@ import {
 import {
   APPLE_PLAYLIST_MAX_PAGES,
   APPLE_PLAYLIST_PAGE_SIZE,
+  APPLE_TRACK_MAX_PAGES,
   CATALOG_ID_BATCH,
 } from "@/lib/playlist-sync/limits";
 import { normaliseIsrc } from "@/lib/playlist-sync/normalise";
@@ -203,14 +204,24 @@ const catalogIdsMissingIsrc = (tracks: readonly SourceTrack[]): string[] => {
   return [...ids];
 };
 
+interface CatalogFetch {
+  complete: boolean;
+  details: Map<string, CatalogDetails>;
+}
+
 const fetchCatalogBatch = async (
   developerToken: string,
   ids: readonly string[],
   index: number,
-  details: Map<string, CatalogDetails>
-): Promise<Map<string, CatalogDetails>> => {
+  details: Map<string, CatalogDetails>,
+  continueRun?: () => Promise<boolean>
+): Promise<CatalogFetch> => {
   if (index >= ids.length) {
-    return details;
+    return { complete: true, details };
+  }
+
+  if (continueRun && !(await continueRun())) {
+    return { complete: false, details };
   }
 
   const batch = ids.slice(index, index + CATALOG_ID_BATCH);
@@ -232,42 +243,78 @@ const fetchCatalogBatch = async (
     developerToken,
     ids,
     index + CATALOG_ID_BATCH,
-    details
+    details,
+    continueRun
   );
 };
 
-const fetchCatalogDetails = (
-  developerToken: string,
-  ids: readonly string[]
-): Promise<Map<string, CatalogDetails>> =>
-  fetchCatalogBatch(developerToken, ids, 0, new Map());
-
 export interface ApplePlaylistRead {
+  catalogPending: boolean;
+  complete: boolean;
+  next: string | null;
   tracks: SourceTrack[];
   truncated: boolean;
 }
 
-interface ApplePageRead extends ApplePlaylistRead {
+interface ApplePageRead {
+  complete: boolean;
+  next: string | null;
   rejected: boolean;
+  tracks: SourceTrack[];
+  truncated: boolean;
+}
+
+interface TrackPageState {
+  continueRun?: () => Promise<boolean>;
+  headers: Record<string, string>;
+  maxPages: number;
+  pages: number;
+  tracks: SourceTrack[];
+  url: string | null;
 }
 
 const readApplePages = async (
-  url: string | null,
-  headers: Record<string, string>,
-  tracks: SourceTrack[],
-  pages: number
+  state: TrackPageState
 ): Promise<ApplePageRead> => {
-  if (!url) {
-    return { rejected: false, tracks, truncated: false };
+  if (!state.url) {
+    return {
+      complete: true,
+      next: null,
+      rejected: false,
+      tracks: state.tracks,
+      truncated: false,
+    };
   }
 
-  if (pages >= APPLE_PLAYLIST_MAX_PAGES) {
-    return { rejected: false, tracks, truncated: true };
+  if (state.continueRun && !(await state.continueRun())) {
+    return {
+      complete: false,
+      next: state.url,
+      rejected: false,
+      tracks: state.tracks,
+      truncated: false,
+    };
   }
 
-  const response = await fetch(url, { headers });
+  if (state.pages >= state.maxPages) {
+    return {
+      complete: false,
+      next: state.url,
+      rejected: false,
+      tracks: state.tracks,
+      truncated: true,
+    };
+  }
+
+  const response = await fetch(state.url, { headers: state.headers });
   if (response.status === 401 || response.status === 403) {
-    return { rejected: true, tracks, truncated: false };
+    return {
+      complete: false,
+      next: null,
+      rejected: true,
+      tracks: state.tracks,
+      truncated: false,
+    };
   }
 
   if (!response.ok) {
@@ -275,13 +322,12 @@ const readApplePages = async (
   }
 
   const page = parseApplePlaylistPage(await readResponseJson(response));
-  tracks.push(...page.tracks);
-  return readApplePages(
-    page.next ? resolveAppleNext(page.next) : null,
-    headers,
-    tracks,
-    pages + 1
-  );
+  state.tracks.push(...page.tracks);
+  return readApplePages({
+    ...state,
+    pages: state.pages + 1,
+    url: page.next ? resolveAppleNext(page.next) : null,
+  });
 };
 
 export interface AppleLibraryPlaylist {
@@ -398,15 +444,82 @@ export const listAppleLibraryPlaylists = async (
   return read.playlists;
 };
 
+export interface AppleFetchOptions {
+  /** Enrich tracks already read. Skips paging. */
+  catalogPending?: boolean;
+  /** Return false to pause before the next page. The `next` URL is kept. */
+  continueRun?: () => Promise<boolean>;
+  maxPages?: number;
+  resumeUrl?: string | null;
+  tracks?: readonly SourceTrack[];
+}
+
+const pagePause = (
+  tracks: SourceTrack[],
+  next: string | null
+): ApplePlaylistRead => ({
+  catalogPending: false,
+  complete: false,
+  next,
+  tracks,
+  truncated: false,
+});
+
+const finishedPages = (
+  tracks: SourceTrack[],
+  truncated: boolean,
+  catalogPending: boolean
+): ApplePlaylistRead => ({
+  catalogPending,
+  complete: true,
+  next: null,
+  tracks,
+  truncated,
+});
+
+const enrichAppleRead = async (
+  developerToken: string,
+  read: ApplePageRead,
+  continueRun?: () => Promise<boolean>
+): Promise<ApplePlaylistRead> => {
+  if (!read.complete && !read.truncated) {
+    return pagePause(read.tracks, read.next);
+  }
+
+  const missing = catalogIdsMissingIsrc(read.tracks);
+  if (missing.length === 0) {
+    return finishedPages(read.tracks, read.truncated, false);
+  }
+
+  if (continueRun && !(await continueRun())) {
+    return finishedPages(read.tracks, read.truncated, true);
+  }
+
+  const enriched = await fetchCatalogBatch(
+    developerToken,
+    missing,
+    0,
+    new Map(),
+    continueRun
+  );
+  return finishedPages(
+    applyCatalogDetails(read.tracks, enriched.details),
+    read.truncated,
+    !enriched.complete
+  );
+};
+
 /**
  * Library playlists (`p.…`) need a Music User Token. Catalogue playlists
  * (`pl.…`) use the developer token only. `null` means the user token was
- * missing or rejected.
+ * missing or rejected. Paging continues until the playlist ends or the safety
+ * cap is hit. Pass `resumeUrl` to carry on from a saved `next` link.
  */
 export const fetchApplePlaylistTracks = async (
   developerToken: string,
   musicUserToken: string | null,
-  playlistId: string
+  playlistId: string,
+  options?: AppleFetchOptions
 ): Promise<ApplePlaylistRead | null> => {
   const library = libraryPlaylist(playlistId);
   if (library && !musicUserToken) {
@@ -420,24 +533,29 @@ export const fetchApplePlaylistTracks = async (
     headers["Music-User-Token"] = musicUserToken;
   }
 
-  const read = await readApplePages(
-    playlistTracksUrl(playlistId),
-    headers,
-    [],
-    0
-  );
+  const tracks = [...(options?.tracks ?? [])];
+  const resume = options?.resumeUrl
+    ? resolveAppleNext(options.resumeUrl)
+    : null;
+  const read = options?.catalogPending
+    ? {
+        complete: true,
+        next: null,
+        rejected: false,
+        tracks,
+        truncated: false,
+      }
+    : await readApplePages({
+        continueRun: options?.continueRun,
+        headers,
+        maxPages: options?.maxPages ?? APPLE_TRACK_MAX_PAGES,
+        pages: 0,
+        tracks,
+        url: resume ?? playlistTracksUrl(playlistId),
+      });
   if (read.rejected) {
     return null;
   }
 
-  const missing = catalogIdsMissingIsrc(read.tracks);
-  if (missing.length === 0) {
-    return { tracks: read.tracks, truncated: read.truncated };
-  }
-
-  const details = await fetchCatalogDetails(developerToken, missing);
-  return {
-    tracks: applyCatalogDetails(read.tracks, details),
-    truncated: read.truncated,
-  };
+  return enrichAppleRead(developerToken, read, options?.continueRun);
 };
