@@ -166,9 +166,9 @@ const ColophonPage = () => (
               <LinkWithIcon href="https://haddoninstitute.org/leadership-and-faculty/craig-ireland?ref=zacchary.me">
                 Craig Ireland
               </LinkWithIcon>
+              <span className="px-1">Joel Crooks</span>
               <span className="px-1">Jaydan Holmes</span>
               <span className="px-1">Daniel Holmes</span>
-              <span className="px-1">Joel Crooks</span>
               <LinkWithIcon href="https://dougwils.com?ref=zacchary.me">
                 Douglas Wilson
               </LinkWithIcon>
