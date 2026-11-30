@@ -2,8 +2,9 @@ import type { APIRoute } from "astro";
 
 import {
   adminPage,
-  consumeOauthState,
+  clearOauthState,
   limitCallback,
+  loadOauthState,
 } from "@/lib/playlist-sync/admin-http";
 import { SPOTIFY_REFRESH_KEY } from "@/lib/playlist-sync/kv";
 import { exchangeSpotifyCode } from "@/lib/playlist-sync/oauth";
@@ -31,11 +32,8 @@ export const GET: APIRoute = async ({ request, url }) => {
     );
   }
 
-  const record = await consumeOauthState(
-    kv,
-    url.searchParams.get("state") ?? "",
-    "spotify"
-  );
+  const state = url.searchParams.get("state") ?? "";
+  const record = await loadOauthState(kv, state, "spotify");
   if (!record) {
     return adminPage(
       "Sign-in link expired",
@@ -70,6 +68,7 @@ export const GET: APIRoute = async ({ request, url }) => {
   }
 
   await kv.put(SPOTIFY_REFRESH_KEY, tokens.refreshToken);
+  await clearOauthState(kv, state);
   return adminPage(
     "Spotify is connected",
     "Spotify is connected. You can close this tab."

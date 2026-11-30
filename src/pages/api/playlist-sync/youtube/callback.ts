@@ -2,8 +2,9 @@ import type { APIRoute } from "astro";
 
 import {
   adminPage,
-  consumeOauthState,
+  clearOauthState,
   limitCallback,
+  loadOauthState,
 } from "@/lib/playlist-sync/admin-http";
 import { YOUTUBE_REFRESH_KEY } from "@/lib/playlist-sync/kv";
 import { exchangeGoogleCode } from "@/lib/playlist-sync/oauth";
@@ -31,11 +32,8 @@ export const GET: APIRoute = async ({ request, url }) => {
     );
   }
 
-  const record = await consumeOauthState(
-    kv,
-    url.searchParams.get("state") ?? "",
-    "youtube"
-  );
+  const state = url.searchParams.get("state") ?? "";
+  const record = await loadOauthState(kv, state, "youtube");
   if (!record) {
     return adminPage(
       "Sign-in link expired",
@@ -70,6 +68,7 @@ export const GET: APIRoute = async ({ request, url }) => {
   }
 
   await kv.put(YOUTUBE_REFRESH_KEY, tokens.refreshToken);
+  await clearOauthState(kv, state);
   return adminPage(
     "YouTube Music is connected",
     "YouTube Music is connected. You can close this tab."

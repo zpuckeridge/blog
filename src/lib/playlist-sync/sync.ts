@@ -23,6 +23,7 @@ import {
   mirrorSpotify,
   mirrorYoutube,
 } from "@/lib/playlist-sync/mirror";
+import { createOauthState } from "@/lib/playlist-sync/oauth";
 import {
   quotaForDay,
   takeYoutubeSearch,
@@ -66,6 +67,7 @@ export interface PlaylistSyncEnv extends AppleMusicSigningEnv {
 interface SyncBag {
   developerToken: string | null;
   kv: PlaylistSyncKv;
+  lockOwner: string;
   memory: Map<string, CachedMatch>;
   musicUserToken: string | null;
   now: number;
@@ -105,22 +107,49 @@ const failedService = (
   unmatchedCount: unmatched.length,
 });
 
+const lockHeld = (
+  existing: ReturnType<typeof parseLock>,
+  now: number
+): boolean => Boolean(existing && now - existing.startedAt < SYNC_LOCK_TTL_MS);
+
 const acquireLock = async (
   kv: PlaylistSyncKv,
   now: number
-): Promise<boolean> => {
+): Promise<string | null> => {
   const existing = parseLock(await kv.get(LOCK_KEY));
-  if (existing && now - existing.startedAt < SYNC_LOCK_TTL_MS) {
-    return false;
+  if (lockHeld(existing, now)) {
+    return null;
   }
 
-  await kv.put(LOCK_KEY, JSON.stringify({ startedAt: now }));
-  return true;
+  const owner = createOauthState();
+  await kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }));
+  const verify = parseLock(await kv.get(LOCK_KEY));
+  if (verify?.owner !== owner) {
+    return null;
+  }
+
+  return owner;
 };
 
-const releaseLock = async (kv: PlaylistSyncKv, now: number): Promise<void> => {
+const renewLock = async (
+  kv: PlaylistSyncKv,
+  owner: string,
+  now: number
+): Promise<void> => {
   const existing = parseLock(await kv.get(LOCK_KEY));
-  if (existing?.startedAt === now) {
+  if (existing?.owner !== owner) {
+    return;
+  }
+
+  await kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }));
+};
+
+const releaseLock = async (
+  kv: PlaylistSyncKv,
+  owner: string
+): Promise<void> => {
+  const existing = parseLock(await kv.get(LOCK_KEY));
+  if (existing?.owner === owner) {
     await kv.delete(LOCK_KEY);
   }
 };
@@ -374,6 +403,7 @@ const syncSources = async (
     return playlists;
   }
 
+  await renewLock(bag.kv, bag.lockOwner, Date.now());
   playlists.push(await syncSource(bag, source, spotify, youtube));
   return syncSources(bag, selected, index + 1, spotify, youtube, playlists);
 };
@@ -406,7 +436,8 @@ export const syncPlaylists = async (
       : [];
   const invalidSources = [...invalid, ...unknownSource];
 
-  if (!(await acquireLock(kv, now))) {
+  const lockOwner = await acquireLock(kv, now);
+  if (!lockOwner) {
     return blankReport(now, invalidSources, true);
   }
 
@@ -424,6 +455,7 @@ export const syncPlaylists = async (
     const bag: SyncBag = {
       developerToken: await createAppleMusicDeveloperToken(env),
       kv,
+      lockOwner,
       memory: new Map(),
       musicUserToken:
         musicUserToken?.trim() || env.APPLE_MUSIC_USER_TOKEN?.trim() || null,
@@ -458,6 +490,6 @@ export const syncPlaylists = async (
     await kv.put(LAST_RESULT_KEY, JSON.stringify(report));
     return report;
   } finally {
-    await releaseLock(kv, now);
+    await releaseLock(kv, lockOwner);
   }
 };

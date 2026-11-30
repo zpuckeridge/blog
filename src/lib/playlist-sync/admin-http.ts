@@ -101,7 +101,8 @@ export const limitCallback = (request: Request): Response | null => {
   );
 };
 
-export const consumeOauthState = async (
+/** Load a pending OAuth state without deleting it (single-use cleanup is on success). */
+export const loadOauthState = async (
   kv: PlaylistSyncKv,
   state: string,
   provider: OauthStateRecord["provider"]
@@ -112,14 +113,25 @@ export const consumeOauthState = async (
 
   const key = oauthStateKey(state);
   const record = parseOauthState(await kv.get(key));
-  await kv.delete(key);
   if (!record || record.provider !== provider) {
     return null;
   }
 
   if (Date.now() - record.createdAt > OAUTH_STATE_TTL_MS) {
+    await kv.delete(key);
     return null;
   }
 
   return record;
+};
+
+export const clearOauthState = async (
+  kv: PlaylistSyncKv,
+  state: string
+): Promise<void> => {
+  if (!isOauthState(state)) {
+    return;
+  }
+
+  await kv.delete(oauthStateKey(state));
 };

@@ -220,7 +220,17 @@ export const parseSyncReport = (
   };
 };
 
-export const parseLock = (raw: string | null): { startedAt: number } | null => {
-  const startedAt = asFiniteNumber(asRecord(parseJson(raw))?.startedAt);
-  return startedAt === null ? null : { startedAt };
+export interface SyncLockRecord {
+  owner: string | null;
+  startedAt: number;
+}
+
+export const parseLock = (raw: string | null): SyncLockRecord | null => {
+  const record = asRecord(parseJson(raw));
+  const startedAt = asFiniteNumber(record?.startedAt);
+  if (startedAt === null) {
+    return null;
+  }
+
+  return { owner: asString(record?.owner), startedAt };
 };

@@ -17,6 +17,11 @@ import type { MatchCandidate } from "@/lib/playlist-sync/types";
 const SPOTIFY_API = "https://api.spotify.com/v1";
 const PAGE_CAP = 40;
 
+const playlistReadLimitError = (): Error =>
+  new Error(
+    `Spotify playlist has more than ${PAGE_CAP * 50} items; increase PAGE_CAP or trim the playlist.`
+  );
+
 const spotifyHeaders = (accessToken: string): HeadersInit => ({
   Authorization: `Bearer ${accessToken}`,
   "Content-Type": "application/json",
@@ -153,13 +158,21 @@ const readSpotifyPages = async (
   ids: string[],
   pages: number
 ): Promise<string[]> => {
-  if (!url || pages >= PAGE_CAP) {
+  if (!url) {
     return ids;
+  }
+
+  if (pages >= PAGE_CAP) {
+    throw playlistReadLimitError();
   }
 
   const response = await spotifyRead(url, accessToken);
   const page = playlistItemIds(await expectOk(response, "Spotify"));
   ids.push(...page.ids);
+  if (page.next && pages + 1 >= PAGE_CAP) {
+    throw playlistReadLimitError();
+  }
+
   return readSpotifyPages(accessToken, page.next, ids, pages + 1);
 };
 
@@ -219,12 +232,29 @@ const writeSpotifyChunks = async (
   );
 };
 
-export const writeSpotifyTrackIds = (
+export const writeSpotifyTrackIds = async (
   accessToken: string,
   playlistId: string,
-  trackIds: readonly string[]
+  trackIds: readonly string[],
+  restoreTrackIds?: readonly string[]
 ): Promise<void> => {
   const uris = trackIds.map((id) => `spotify:track:${id}`);
   const endpoint = `${SPOTIFY_API}/playlists/${encodeURIComponent(playlistId)}/items`;
-  return writeSpotifyChunks(accessToken, endpoint, uris, 0);
+  try {
+    await writeSpotifyChunks(accessToken, endpoint, uris, 0);
+  } catch (error) {
+    if (restoreTrackIds && restoreTrackIds.length > 0) {
+      try {
+        const restoreUris = restoreTrackIds.map((id) => `spotify:track:${id}`);
+        await writeSpotifyChunks(accessToken, endpoint, restoreUris, 0);
+      } catch (restoreError) {
+        console.error(
+          "Spotify playlist restore failed",
+          restoreError instanceof Error ? restoreError.message : "unknown"
+        );
+      }
+    }
+
+    throw error;
+  }
 };

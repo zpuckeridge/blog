@@ -30,6 +30,11 @@ import type {
 const YOUTUBE_API = "https://www.googleapis.com/youtube/v3";
 const PAGE_CAP = 40;
 
+const youtubeReadLimitError = (): Error =>
+  new Error(
+    `YouTube playlist has more than ${PAGE_CAP * 50} items; increase PAGE_CAP or trim the playlist.`
+  );
+
 const XML_ENTITY = /&(?:amp|quot|apos|lt|gt|#39);/gu;
 
 const XML_ENTITY_TEXT: Record<string, string> = {
@@ -246,7 +251,7 @@ const readYoutubePages = async (
   pages: number
 ): Promise<YoutubePlaylistItem[]> => {
   if (pages >= PAGE_CAP) {
-    return items;
+    throw youtubeReadLimitError();
   }
 
   const url = new URL(`${YOUTUBE_API}/playlistItems`);
@@ -271,6 +276,10 @@ const readYoutubePages = async (
   const next = asString(body?.nextPageToken);
   if (!next) {
     return items;
+  }
+
+  if (pages + 1 >= PAGE_CAP) {
+    throw youtubeReadLimitError();
   }
 
   return readYoutubePages(accessToken, playlistId, next, items, pages + 1);

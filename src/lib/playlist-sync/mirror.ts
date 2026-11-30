@@ -99,7 +99,7 @@ export const mirrorSpotify = async (
     return withUnmatched({ ...base, playlistId, skippedWipe: true }, unmatched);
   }
 
-  await writeSpotifyTrackIds(accessToken, playlistId, desiredIds);
+  await writeSpotifyTrackIds(accessToken, playlistId, desiredIds, current);
   return withUnmatched(
     {
       ...base,
