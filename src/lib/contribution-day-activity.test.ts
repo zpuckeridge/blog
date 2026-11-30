@@ -112,6 +112,7 @@ describe("formatContributionPopover", () => {
       ),
       [
         "12 March 2026",
+        "4 contributions",
         "1 commit",
         "0 issues",
         "1 pull request",

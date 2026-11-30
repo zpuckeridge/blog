@@ -128,6 +128,7 @@ export const formatContributionPopover = (day: ContributionDay): string => {
 
   const lines = [
     date,
+    countLabel(day.contributionCount, "contribution", "contributions"),
     countLabel(activity.commits, "commit", "commits"),
     countLabel(activity.issues, "issue", "issues"),
     countLabel(activity.pullRequests, "pull request", "pull requests"),

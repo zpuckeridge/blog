@@ -11,6 +11,16 @@ describe("site pages", () => {
     assert.equal(sitemap.has("/video/"), false);
   });
 
+  it("fits menu pages on keys 1–9, with colophon instead of a separate imprint", () => {
+    const menu = pagesWhere("menu");
+    assert.equal(menu.length, 9);
+    assert.equal(menu.at(-1)?.href, "/colophon");
+    assert.equal(
+      menu.some((page) => page.href === "/imprint"),
+      false
+    );
+  });
+
   it("puts every unlocked menu page in the sitemap", () => {
     const sitemap = new Set(pagesWhere("sitemap").map((page) => page.href));
     for (const page of sitePages) {

@@ -58,13 +58,12 @@ describe("buildJsonLdPayload", () => {
     assert.equal(posts[0]?.headline, "Grafana");
   });
 
-  it("emits WebPage on projects, activity, uses, colophon, imprint, and about lists", () => {
+  it("emits WebPage on projects, activity, uses, colophon, and about lists", () => {
     for (const [pathname, name] of [
       ["/projects", "Projects"],
       ["/activity", "Activity"],
       ["/uses", "Uses"],
       ["/colophon", "Colophon"],
-      ["/imprint", "Imprint"],
       ["/about/books", "Books"],
       ["/about/movies", "Movies"],
       ["/about/credits", "Credits"],

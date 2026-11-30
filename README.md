@@ -205,11 +205,10 @@ Tracks with no catalogue ISRC, karaoke or tribute uploads, and titles that diffe
 | `/about`, `/about/books`, `/about/movies`, `/about/credits` | About and lists                                                                |
 | `/uses`                                                     | Tools and gear (Directus)                                                      |
 | `/cv`                                                       | Résumé                                                                         |
-| `/colophon`                                                 | Stack, type, and credits                                                       |
-| `/imprint`                                                  | Legal                                                                          |
+| `/colophon`                                                 | Stack, type, credits, and legal imprint                                        |
 | `/rss.xml`, `/sitemap.xml`, `/llms.txt`                     | Feeds and discovery                                                            |
 
-`/blog` redirects to `/timeline`.
+`/blog` redirects to `/timeline`. `/imprint` redirects to `/colophon#imprint`.
 
 The activity feed stores a sanitised path, title, approximate city-level location, timestamp, coarse browser/OS label, and optional listening metadata. Rows are keyed by a hashed cookie id plus User-Agent. It does not store raw IPs, full user agents, referrers, or query strings.
 

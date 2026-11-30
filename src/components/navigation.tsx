@@ -39,7 +39,7 @@ const Navigation = ({ pathname }: NavigationProps) => {
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        event.key !== "m" ||
+        (event.key !== "0" && event.key !== "m") ||
         isEditableTarget(event.target)
       ) {
         return;
@@ -98,13 +98,19 @@ const Navigation = ({ pathname }: NavigationProps) => {
       <nav aria-hidden={drawerOpen} aria-label="Site" className="max-md:hidden">
         <Menu.Root onOpenChange={setMenuOpen} open={menuOpen}>
           <Menu.Trigger
-            aria-keyshortcuts="m"
+            aria-keyshortcuts="0"
             aria-label="Menu"
             className={cn(
-              "hidden items-center px-1 text-muted-foreground transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground md:inline-flex",
+              "hidden items-center gap-2 px-1 text-muted-foreground transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground md:inline-flex",
               menuEase
             )}
           >
+            <span
+              aria-hidden="true"
+              className="w-3 shrink-0 tabular-nums text-muted-foreground"
+            >
+              0
+            </span>
             <RxHamburgerMenu aria-hidden="true" className="size-4" />
           </Menu.Trigger>
           <Menu.Portal>
@@ -195,12 +201,15 @@ const Navigation = ({ pathname }: NavigationProps) => {
         swipeDirection="down"
       >
         <Drawer.Trigger
-          aria-keyshortcuts="m"
+          aria-keyshortcuts="0"
           className={cn(
             "fixed bottom-[max(1rem,env(safe-area-inset-bottom))] left-1/2 z-40 inline-flex -translate-x-1/2 items-center gap-2 border border-border bg-muted px-4 py-3 text-foreground text-sm transition-transform duration-150 active:scale-[0.97] md:hidden dark:bg-neutral-900",
             menuEase
           )}
         >
+          <span aria-hidden="true" className="tabular-nums">
+            0
+          </span>
           <RxHamburgerMenu aria-hidden="true" className="size-4" />
           Menu
         </Drawer.Trigger>
