@@ -3,6 +3,7 @@ import { afterEach, describe, it } from "node:test";
 
 import {
   fetchApplePlaylistTracks,
+  listAppleLibraryPlaylists,
   sourceTrackFromAppleSong,
 } from "@/lib/playlist-sync/apple-playlist";
 import { YOUTUBE_SEARCH_DAILY_LIMIT } from "@/lib/playlist-sync/limits";
@@ -101,6 +102,84 @@ describe("Apple playlist parsing", () => {
       urls.some((url) => url.includes("/catalog/au/songs")),
       true
     );
+  });
+
+  it("pages the library and keeps editorial playlists", async () => {
+    const urls: string[] = [];
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      urls.push(url);
+      const headers = new Headers(init?.headers);
+      assert.equal(headers.get("Authorization"), "Bearer dev-token");
+      assert.equal(headers.get("Music-User-Token"), "user-token");
+      if (url.includes("offset=100")) {
+        return Promise.resolve(
+          Response.json({
+            data: [
+              {
+                attributes: { canEdit: false, name: "New Music Daily" },
+                id: "p.editorial",
+                type: "library-playlists",
+              },
+            ],
+          })
+        );
+      }
+
+      return Promise.resolve(
+        Response.json({
+          data: [
+            {
+              attributes: { canEdit: true, name: "Late night" },
+              id: "p.one",
+              type: "library-playlists",
+            },
+            {
+              attributes: { name: "Folders" },
+              id: "f.1",
+              type: "library-playlist-folders",
+            },
+          ],
+          next: "/v1/me/library/playlists?offset=100",
+        })
+      );
+    };
+
+    const listed = await listAppleLibraryPlaylists("dev-token", "user-token");
+    assert.deepEqual(listed, [
+      { applePlaylistId: "p.one", canEdit: true, name: "Late night" },
+      {
+        applePlaylistId: "p.editorial",
+        canEdit: false,
+        name: "New Music Daily",
+      },
+    ]);
+    assert.match(urls[0] ?? "", /\/v1\/me\/library\/playlists\?limit=100$/u);
+    assert.match(urls[1] ?? "", /offset=100/u);
+  });
+
+  it("returns null when Apple rejects the user token", async () => {
+    globalThis.fetch = () =>
+      Promise.resolve(new Response(null, { status: 401 }));
+    assert.equal(
+      await listAppleLibraryPlaylists("dev-token", "user-token"),
+      null
+    );
+
+    globalThis.fetch = () =>
+      Promise.resolve(new Response(null, { status: 403 }));
+    assert.equal(
+      await listAppleLibraryPlaylists("dev-token", "user-token"),
+      null
+    );
+  });
+
+  it("does not call Apple when the user token is missing", async () => {
+    globalThis.fetch = () => {
+      throw new Error("Apple should not be called");
+    };
+    assert.equal(await listAppleLibraryPlaylists("dev-token", null), null);
+    assert.equal(await listAppleLibraryPlaylists("dev-token", "  "), null);
   });
 });
 

@@ -1,12 +1,23 @@
 import { createAppleMusicDeveloperToken } from "@/lib/apple-music-developer-token";
 import type { AppleMusicSigningEnv } from "@/lib/apple-music-developer-token";
 import { APPLE_MUSIC_USER_TOKEN_KV_KEY } from "@/lib/apple-music-kv";
-import { fetchApplePlaylistTracks } from "@/lib/playlist-sync/apple-playlist";
-import { readPlaylistSyncSources } from "@/lib/playlist-sync/config";
+import {
+  fetchApplePlaylistTracks,
+  listAppleLibraryPlaylists,
+} from "@/lib/playlist-sync/apple-playlist";
+import type { AppleLibraryPlaylist } from "@/lib/playlist-sync/apple-playlist";
+import {
+  excludeApplePlaylistIds,
+  playlistSyncMode,
+  readPlaylistSyncSources,
+} from "@/lib/playlist-sync/config";
 import { isYoutubeQuotaError } from "@/lib/playlist-sync/http";
 import {
+  CURSOR_KEY,
   LAST_RESULT_KEY,
+  LIBRARY_KEY,
   LOCK_KEY,
+  parseCursor,
   parseLock,
   parseQuota,
   parseTargets,
@@ -14,6 +25,11 @@ import {
   TARGETS_KEY,
 } from "@/lib/playlist-sync/kv";
 import {
+  buildLibrarySources,
+  selectPlaylistBatch,
+} from "@/lib/playlist-sync/library";
+import {
+  PLAYLIST_SYNC_BATCH_SIZE,
   SYNC_LOCK_TTL_MS,
   UNMATCHED_REPORT_LIMIT,
   YOUTUBE_SEARCH_DAILY_LIMIT,
@@ -420,51 +436,232 @@ const blankReport = (
   startedAt,
 });
 
+const LIBRARY_UNAVAILABLE =
+  "Apple Music library could not be listed. Renew the Music User Token.";
+
+const unknownSource = (
+  invalidSources: readonly string[],
+  sources: readonly PlaylistSyncSource[],
+  sourceId: string | undefined
+): string[] => {
+  if (!sourceId || sources.some((source) => source.id === sourceId)) {
+    return [...invalidSources];
+  }
+
+  return [...invalidSources, `No playlist sync source is named "${sourceId}".`];
+};
+
+interface SyncSelection {
+  advanceCursor: boolean;
+  catalogue: readonly PlaylistSyncSource[];
+  invalidSources: string[];
+  nextCursor: string | null;
+  selected: readonly PlaylistSyncSource[];
+  storeLibrary: boolean;
+}
+
+const configuredSelection = (
+  invalidSources: readonly string[],
+  sources: readonly PlaylistSyncSource[],
+  sourceId: string | undefined
+): SyncSelection => {
+  const selected = sourceId
+    ? sources.filter((source) => source.id === sourceId)
+    : sources;
+  return {
+    advanceCursor: false,
+    catalogue: [],
+    invalidSources: unknownSource(invalidSources, sources, sourceId),
+    nextCursor: null,
+    selected,
+    storeLibrary: false,
+  };
+};
+
+const readLibrary = async (
+  developerToken: string | null,
+  musicUserToken: string | null
+): Promise<{ error: string | null; playlists: AppleLibraryPlaylist[] }> => {
+  if (!developerToken || !musicUserToken) {
+    return { error: LIBRARY_UNAVAILABLE, playlists: [] };
+  }
+
+  try {
+    const playlists = await listAppleLibraryPlaylists(
+      developerToken,
+      musicUserToken
+    );
+    if (!playlists) {
+      return { error: LIBRARY_UNAVAILABLE, playlists: [] };
+    }
+
+    return { error: null, playlists };
+  } catch (error) {
+    return {
+      error: errorMessage(error, "Apple Music library could not be listed."),
+      playlists: [],
+    };
+  }
+};
+
+interface ChooseInput {
+  configured: readonly PlaylistSyncSource[];
+  developerToken: string | null;
+  invalid: readonly string[];
+  kv: PlaylistSyncKv;
+  musicUserToken: string | null;
+  sourceId?: string;
+}
+
+const librarySelection = async (
+  input: ChooseInput,
+  playlists: readonly AppleLibraryPlaylist[]
+): Promise<SyncSelection> => {
+  const sources = await buildLibrarySources(
+    playlists,
+    input.configured,
+    excludeApplePlaylistIds
+  );
+  const invalidSources = unknownSource(input.invalid, sources, input.sourceId);
+  if (input.sourceId) {
+    return {
+      advanceCursor: false,
+      catalogue: sources,
+      invalidSources,
+      nextCursor: null,
+      selected: sources.filter((source) => source.id === input.sourceId),
+      storeLibrary: true,
+    };
+  }
+
+  const page = selectPlaylistBatch(
+    sources,
+    parseCursor(await input.kv.get(CURSOR_KEY)),
+    PLAYLIST_SYNC_BATCH_SIZE
+  );
+  return {
+    advanceCursor: true,
+    catalogue: sources,
+    invalidSources,
+    nextCursor: page.nextCursor,
+    selected: page.batch,
+    storeLibrary: true,
+  };
+};
+
+const chooseSyncBatch = async (input: ChooseInput): Promise<SyncSelection> => {
+  if (playlistSyncMode === "configured") {
+    return configuredSelection(input.invalid, input.configured, input.sourceId);
+  }
+
+  const listed = await readLibrary(input.developerToken, input.musicUserToken);
+  if (listed.error) {
+    return configuredSelection(
+      [...input.invalid, listed.error],
+      input.configured,
+      input.sourceId
+    );
+  }
+
+  return librarySelection(input, listed.playlists);
+};
+
+const snapshotPlaylist = (source: PlaylistSyncSource): PlaylistSyncSource => ({
+  applePlaylistId: source.applePlaylistId,
+  id: source.id,
+  name: source.name,
+  ...(source.spotifyPlaylistId
+    ? { spotifyPlaylistId: source.spotifyPlaylistId }
+    : {}),
+  ...(source.youtubePlaylistId
+    ? { youtubePlaylistId: source.youtubePlaylistId }
+    : {}),
+});
+
+const persistLibrarySnapshot = (
+  kv: PlaylistSyncKv,
+  sources: readonly PlaylistSyncSource[]
+): Promise<void> =>
+  kv.put(
+    LIBRARY_KEY,
+    JSON.stringify({
+      found: sources.length,
+      playlists: sources.map(snapshotPlaylist),
+    })
+  );
+
+const persistCursor = (
+  kv: PlaylistSyncKv,
+  nextId: string | null
+): Promise<void> => kv.put(CURSOR_KEY, JSON.stringify({ nextId }));
+
 export const syncPlaylists = async (
   kv: PlaylistSyncKv,
   env: PlaylistSyncEnv,
   now = Date.now(),
   sourceId?: string
 ): Promise<PlaylistSyncReport> => {
-  const { invalid, sources } = readPlaylistSyncSources();
-  const selected = sourceId
-    ? sources.filter((source) => source.id === sourceId)
-    : sources;
-  const unknownSource =
-    sourceId && selected.length === 0
-      ? [`No playlist sync source is named "${sourceId}".`]
-      : [];
-  const invalidSources = [...invalid, ...unknownSource];
-
+  const configured = readPlaylistSyncSources();
   const lockOwner = await acquireLock(kv, now);
   if (!lockOwner) {
-    return blankReport(now, invalidSources, true);
+    return blankReport(now, configured.invalid, true);
   }
 
+  let invalidSources = [...configured.invalid];
   try {
-    const [spotify, youtube, musicUserToken, targetsRaw, quotaRaw] =
-      await Promise.all([
-        authoriseSpotify(kv, env),
-        authoriseYoutube(kv, env),
-        kv.get(APPLE_MUSIC_USER_TOKEN_KV_KEY),
-        kv.get(TARGETS_KEY),
-        kv.get(QUOTA_KEY),
-      ]);
-    const targets = parseTargets(targetsRaw);
+    const [
+      spotify,
+      youtube,
+      musicUserToken,
+      targetsRaw,
+      quotaRaw,
+      developerToken,
+    ] = await Promise.all([
+      authoriseSpotify(kv, env),
+      authoriseYoutube(kv, env),
+      kv.get(APPLE_MUSIC_USER_TOKEN_KV_KEY),
+      kv.get(TARGETS_KEY),
+      kv.get(QUOTA_KEY),
+      createAppleMusicDeveloperToken(env),
+    ]);
+    const userToken =
+      musicUserToken?.trim() || env.APPLE_MUSIC_USER_TOKEN?.trim() || null;
+    const {
+      advanceCursor,
+      catalogue,
+      invalidSources: batchInvalid,
+      nextCursor,
+      selected,
+      storeLibrary,
+    } = await chooseSyncBatch({
+      configured: configured.sources,
+      developerToken,
+      invalid: configured.invalid,
+      kv,
+      musicUserToken: userToken,
+      sourceId,
+    });
+    invalidSources = batchInvalid;
+    if (storeLibrary) {
+      await persistLibrarySnapshot(kv, catalogue);
+    }
+
     const quotaDay = youtubeQuotaDay(now);
     const bag: SyncBag = {
-      developerToken: await createAppleMusicDeveloperToken(env),
+      developerToken,
       kv,
       lockOwner,
       memory: new Map(),
-      musicUserToken:
-        musicUserToken?.trim() || env.APPLE_MUSIC_USER_TOKEN?.trim() || null,
+      musicUserToken: userToken,
       now,
       quota: quotaForDay(parseQuota(quotaRaw), quotaDay),
       quotaDay,
-      targets,
+      targets: parseTargets(targetsRaw),
     };
     const playlists = await syncSources(bag, selected, 0, spotify, youtube, []);
+    if (advanceCursor) {
+      await persistCursor(kv, nextCursor);
+    }
 
     const report: PlaylistSyncReport = {
       finishedAt: Date.now(),

@@ -284,6 +284,120 @@ const readApplePages = async (
   );
 };
 
+export interface AppleLibraryPlaylist {
+  applePlaylistId: string;
+  canEdit: boolean;
+  name: string;
+}
+
+const libraryPlaylistFromItem = (
+  value: unknown
+): AppleLibraryPlaylist | null => {
+  const item = asRecord(value);
+  if (!item || item.type === "library-playlist-folders") {
+    return null;
+  }
+
+  const applePlaylistId = asString(item.id);
+  const attributes = asRecord(item.attributes);
+  const name = asString(attributes?.name);
+  if (!applePlaylistId || !name) {
+    return null;
+  }
+
+  return {
+    applePlaylistId,
+    canEdit: attributes?.canEdit === true,
+    name,
+  };
+};
+
+export const parseAppleLibraryPlaylistPage = (
+  body: unknown
+): { next: string | null; playlists: AppleLibraryPlaylist[] } => {
+  const record = asRecord(body);
+  const data = record?.data;
+  const playlists: AppleLibraryPlaylist[] = [];
+  if (Array.isArray(data)) {
+    for (const value of data) {
+      const playlist = libraryPlaylistFromItem(value);
+      if (playlist) {
+        playlists.push(playlist);
+      }
+    }
+  }
+
+  return { next: asString(record?.next), playlists };
+};
+
+interface LibraryPageRead {
+  playlists: AppleLibraryPlaylist[];
+  rejected: boolean;
+}
+
+const readLibraryPages = async (
+  url: string | null,
+  headers: Record<string, string>,
+  playlists: AppleLibraryPlaylist[],
+  pages: number
+): Promise<LibraryPageRead> => {
+  if (!url) {
+    return { playlists, rejected: false };
+  }
+
+  if (pages >= APPLE_PLAYLIST_MAX_PAGES) {
+    return { playlists, rejected: false };
+  }
+
+  const response = await fetch(url, { headers });
+  if (response.status === 401 || response.status === 403) {
+    return { playlists, rejected: true };
+  }
+
+  if (!response.ok) {
+    throw serviceStatusError("Apple Music", response.status);
+  }
+
+  const page = parseAppleLibraryPlaylistPage(await readResponseJson(response));
+  playlists.push(...page.playlists);
+  return readLibraryPages(
+    page.next ? resolveAppleNext(page.next) : null,
+    headers,
+    playlists,
+    pages + 1
+  );
+};
+
+/**
+ * Pages `GET /v1/me/library/playlists`. `null` means the user token was
+ * missing or rejected (401 or 403). Folders are left out. Editorial playlists
+ * saved to the library are included (`canEdit` may be false).
+ */
+export const listAppleLibraryPlaylists = async (
+  developerToken: string,
+  musicUserToken: string | null
+): Promise<AppleLibraryPlaylist[] | null> => {
+  const userToken = musicUserToken?.trim() ?? "";
+  if (!userToken) {
+    return null;
+  }
+
+  const read = await readLibraryPages(
+    `https://api.music.apple.com/v1/me/library/playlists?limit=${APPLE_PLAYLIST_PAGE_SIZE}`,
+    {
+      Authorization: `Bearer ${developerToken}`,
+      "Music-User-Token": userToken,
+    },
+    [],
+    0
+  );
+  if (read.rejected) {
+    return null;
+  }
+
+  return read.playlists;
+};
+
 /**
  * Library playlists (`p.…`) need a Music User Token. Catalogue playlists
  * (`pl.…`) use the developer token only. `null` means the user token was
