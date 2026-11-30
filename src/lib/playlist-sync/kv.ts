@@ -5,7 +5,10 @@ import {
   parseJson,
   sha256Hex,
 } from "@/lib/playlist-sync/http";
-import { NEGATIVE_MATCH_TTL_MS } from "@/lib/playlist-sync/limits";
+import {
+  NEGATIVE_MATCH_TTL_MS,
+  SYNC_LOCK_TTL_MS,
+} from "@/lib/playlist-sync/limits";
 import { normaliseArtist, normaliseTitle } from "@/lib/playlist-sync/normalise";
 import type {
   CachedMatch,
@@ -14,7 +17,9 @@ import type {
   PlaylistSyncReport,
   PlaylistSyncSource,
   PlaylistTargets,
+  PlaylistWork,
   SourceTrack,
+  UnmatchedTrack,
   YoutubeQuotaState,
 } from "@/lib/playlist-sync/types";
 
@@ -24,8 +29,14 @@ export const TARGETS_KEY = "playlist-sync:targets";
 export const LAST_RESULT_KEY = "playlist-sync:last-result";
 export const QUOTA_KEY = "playlist-sync:youtube-quota";
 export const LOCK_KEY = "playlist-sync:lock";
+export const RUN_REQUEST_KEY = "playlist-sync:run-requested";
 export const CURSOR_KEY = "playlist-sync:cursor";
 export const LIBRARY_KEY = "playlist-sync:library";
+
+const WORK_KEY_PREFIX = "playlist-sync:work:";
+
+export const workKey = (sourceId: string): string =>
+  `${WORK_KEY_PREFIX}${sourceId}`;
 
 const OAUTH_STATE_PREFIX = "playlist-sync:oauth-state:";
 
@@ -236,6 +247,233 @@ export const parseLock = (raw: string | null): SyncLockRecord | null => {
   }
 
   return { owner: asString(record?.owner), startedAt };
+};
+
+export const lockIsActive = (
+  existing: SyncLockRecord | null,
+  now: number
+): boolean => Boolean(existing && now - existing.startedAt < SYNC_LOCK_TTL_MS);
+
+export interface RunRequest {
+  requestedAt: number;
+  sourceId: string | null;
+}
+
+export const parseRunRequest = (raw: string | null): RunRequest | null => {
+  const record = asRecord(parseJson(raw));
+  const requestedAt = asFiniteNumber(record?.requestedAt);
+  if (requestedAt === null) {
+    return null;
+  }
+
+  return { requestedAt, sourceId: asString(record?.sourceId) };
+};
+
+const asBoolean = (value: unknown): boolean | null =>
+  typeof value === "boolean" ? value : null;
+
+const wholeNumber = (value: unknown): number | null => {
+  const parsed = asFiniteNumber(value);
+  if (parsed === null || parsed < 0) {
+    return null;
+  }
+
+  return Math.trunc(parsed);
+};
+
+const parseSourceTrack = (value: unknown): SourceTrack | null => {
+  const record = asRecord(value);
+  const appleId = asString(record?.appleId);
+  const artist = asString(record?.artist);
+  const title = asString(record?.title);
+  if (!appleId || !artist || !title) {
+    return null;
+  }
+
+  return {
+    album: asString(record?.album),
+    appleId,
+    artist,
+    catalogId: asString(record?.catalogId),
+    durationMs: asFiniteNumber(record?.durationMs),
+    isrc: asString(record?.isrc),
+    title,
+  };
+};
+
+const parseUnmatched = (value: unknown): UnmatchedTrack | null => {
+  const record = asRecord(value);
+  const appleId = asString(record?.appleId);
+  const artist = asString(record?.artist);
+  const reason = asString(record?.reason);
+  const title = asString(record?.title);
+  if (!appleId || !artist || !reason || !title) {
+    return null;
+  }
+
+  return {
+    appleId,
+    artist,
+    isrc: asString(record?.isrc),
+    reason,
+    title,
+  };
+};
+
+const parseStringList = (value: unknown): string[] | null => {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const ids: string[] = [];
+  for (const item of value) {
+    const id = asString(item);
+    if (!id) {
+      return null;
+    }
+
+    ids.push(id);
+  }
+
+  return ids;
+};
+
+const parseTrackList = (value: unknown): SourceTrack[] | null => {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const tracks: SourceTrack[] = [];
+  for (const item of value) {
+    const track = parseSourceTrack(item);
+    if (!track) {
+      return null;
+    }
+
+    tracks.push(track);
+  }
+
+  return tracks;
+};
+
+const parseUnmatchedList = (value: unknown): UnmatchedTrack[] | null => {
+  if (!Array.isArray(value)) {
+    return null;
+  }
+
+  const unmatched: UnmatchedTrack[] = [];
+  for (const item of value) {
+    const track = parseUnmatched(item);
+    if (!track) {
+      return null;
+    }
+
+    unmatched.push(track);
+  }
+
+  return unmatched;
+};
+
+interface WorkHead {
+  appleComplete: boolean;
+  applePlaylistId: string;
+  appleTruncated: boolean;
+  catalogPending: boolean;
+  matchedThrough: number;
+  sourceId: string;
+  updatedAt: number;
+}
+
+interface ServiceWork {
+  done: boolean;
+  ids: string[];
+  unmatched: UnmatchedTrack[];
+  unmatchedCount: number;
+  written: number;
+}
+
+const parseWorkHead = (record: Record<string, unknown>): WorkHead | null => {
+  const appleComplete = asBoolean(record.appleComplete);
+  const applePlaylistId = asString(record.applePlaylistId);
+  const appleTruncated = asBoolean(record.appleTruncated);
+  const catalogPending = asBoolean(record.catalogPending);
+  const matchedThrough = wholeNumber(record.matchedThrough);
+  const sourceId = asString(record.sourceId);
+  const updatedAt = asFiniteNumber(record.updatedAt);
+  if (
+    appleComplete === null ||
+    !applePlaylistId ||
+    appleTruncated === null ||
+    catalogPending === null ||
+    matchedThrough === null ||
+    !sourceId ||
+    updatedAt === null
+  ) {
+    return null;
+  }
+
+  return {
+    appleComplete,
+    applePlaylistId,
+    appleTruncated,
+    catalogPending,
+    matchedThrough,
+    sourceId,
+    updatedAt,
+  };
+};
+
+const parseServiceWork = (
+  record: Record<string, unknown>,
+  service: "spotify" | "youtube"
+): ServiceWork | null => {
+  const done = asBoolean(record[`${service}Done`]);
+  const ids = parseStringList(record[`${service}Ids`]);
+  const unmatched = parseUnmatchedList(record[`${service}Unmatched`]);
+  const unmatchedCount = wholeNumber(record[`${service}UnmatchedCount`]);
+  const written =
+    service === "spotify" ? wholeNumber(record.spotifyWritten) : 0;
+  if (
+    done === null ||
+    !ids ||
+    !unmatched ||
+    unmatchedCount === null ||
+    written === null
+  ) {
+    return null;
+  }
+
+  return { done, ids, unmatched, unmatchedCount, written };
+};
+
+export const parsePlaylistWork = (raw: string | null): PlaylistWork | null => {
+  const record = asRecord(parseJson(raw));
+  if (!record) {
+    return null;
+  }
+
+  const head = parseWorkHead(record);
+  const spotify = parseServiceWork(record, "spotify");
+  const youtube = parseServiceWork(record, "youtube");
+  const tracks = parseTrackList(record.tracks);
+  if (!head || !spotify || !youtube || !tracks) {
+    return null;
+  }
+
+  return {
+    ...head,
+    appleNext: asString(record.appleNext),
+    spotifyDone: spotify.done,
+    spotifyIds: spotify.ids,
+    spotifyUnmatched: spotify.unmatched,
+    spotifyUnmatchedCount: spotify.unmatchedCount,
+    spotifyWritten: spotify.written,
+    tracks,
+    youtubeDone: youtube.done,
+    youtubeIds: youtube.ids,
+    youtubeUnmatched: youtube.unmatched,
+    youtubeUnmatchedCount: youtube.unmatchedCount,
+  };
 };
 
 /** Source id the next all-library batch starts at. Null starts at the top. */

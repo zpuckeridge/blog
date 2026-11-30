@@ -158,6 +158,104 @@ describe("Apple playlist parsing", () => {
     assert.match(urls[1] ?? "", /offset=100/u);
   });
 
+  it("reads past the old 2,000 track cap", async () => {
+    let pages = 0;
+    globalThis.fetch = () => {
+      pages += 1;
+      const body: { data: unknown[]; next?: string } = {
+        data: [
+          {
+            attributes: {
+              artistName: "Artist",
+              durationInMillis: 180_000,
+              isrc: "USRC17607839",
+              name: `Song ${pages}`,
+            },
+            id: `i.${pages}`,
+            type: "library-songs",
+          },
+        ],
+      };
+      if (pages < 21) {
+        body.next = `/v1/me/library/playlists/p.one/tracks?offset=${pages * 100}`;
+      }
+
+      return Promise.resolve(Response.json(body));
+    };
+
+    const read = await fetchApplePlaylistTracks(
+      "dev-token",
+      "user-token",
+      "p.one"
+    );
+    assert.equal(read?.tracks.length, 21);
+    assert.equal(read?.truncated, false);
+    assert.equal(read?.complete, true);
+    assert.equal(pages, 21);
+  });
+
+  it("returns the next page when the run must pause", async () => {
+    let pages = 0;
+    globalThis.fetch = (input) => {
+      const url = String(input);
+      pages += 1;
+      const offset = url.includes("offset=100") ? 100 : 0;
+      return Promise.resolve(
+        Response.json({
+          data: [
+            {
+              attributes: {
+                artistName: "Artist",
+                durationInMillis: 180_000,
+                isrc: "USRC17607839",
+                name: `Song ${offset}`,
+              },
+              id: `i.${offset}`,
+              type: "library-songs",
+            },
+          ],
+          next:
+            offset === 0
+              ? "/v1/me/library/playlists/p.one/tracks?offset=100"
+              : undefined,
+        })
+      );
+    };
+
+    let checks = 0;
+    const paused = await fetchApplePlaylistTracks(
+      "dev-token",
+      "user-token",
+      "p.one",
+      {
+        continueRun: () => {
+          checks += 1;
+          return Promise.resolve(checks < 2);
+        },
+      }
+    );
+    assert.equal(paused?.complete, false);
+    assert.equal(paused?.tracks.length, 1);
+    assert.match(paused?.next ?? "", /offset=100/u);
+
+    const rest = await fetchApplePlaylistTracks(
+      "dev-token",
+      "user-token",
+      "p.one",
+      {
+        continueRun: () => Promise.resolve(true),
+        resumeUrl: paused?.next,
+        tracks: paused?.tracks,
+      }
+    );
+    assert.equal(rest?.complete, true);
+    assert.deepEqual(
+      rest?.tracks.map((track) => track.appleId),
+      ["i.0", "i.100"]
+    );
+    assert.equal(pages, 2);
+  });
+
   it("returns null when Apple rejects the user token", async () => {
     globalThis.fetch = () =>
       Promise.resolve(new Response(null, { status: 401 }));

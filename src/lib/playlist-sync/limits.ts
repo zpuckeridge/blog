@@ -26,8 +26,26 @@ export const YOUTUBE_SEARCH_RESULTS = 5;
 
 export const APPLE_PLAYLIST_PAGE_SIZE = 100;
 
-/** Stop a runaway Apple Music `next` chain. 20 pages is 2,000 tracks. */
+/** Stop a runaway library-list `next` chain. 20 pages is 2,000 playlists. */
 export const APPLE_PLAYLIST_MAX_PAGES = 20;
+
+/**
+ * Safety stop for one playlist's tracks. 250 pages is 25,000 tracks, which
+ * covers a library playlist such as Favourite Songs. The run can still pause
+ * earlier and continue on the next cron.
+ */
+export const APPLE_TRACK_MAX_PAGES = 250;
+
+/** Spotify playlist item pages. 200 pages is 10,000 tracks. */
+export const SPOTIFY_PLAYLIST_MAX_PAGES = 200;
+
+/** Attempts for one Spotify write, including the first. */
+export const SPOTIFY_WRITE_ATTEMPTS = 4;
+
+/** First wait when Spotify does not send Retry-After. Later waits double. */
+export const SPOTIFY_RETRY_BASE_MS = 500;
+
+export const SPOTIFY_RETRY_MAX_MS = 8000;
 
 export const CATALOG_ID_BATCH = 100;
 
@@ -35,12 +53,24 @@ export const NEGATIVE_MATCH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
-/** Overlapping cron and manual runs wait until the previous sync is finished. */
+/** Overlapping runs wait until the previous sync releases the lock. */
 export const SYNC_LOCK_TTL_MS = 15 * 60 * 1000;
 
+/** Refresh the lock while a large playlist is still being mirrored. */
+export const SYNC_LOCK_HEARTBEAT_MS = 60 * 1000;
+
 /**
- * Playlists mirrored on one all-library run. A small batch stays inside the
- * lock above and the Workers outbound request limit.
+ * Stop a cron run before the platform cancels the scheduled handler.
+ * Scheduled handlers are limited to about 15 minutes of wall time.
+ */
+export const SYNC_RUN_BUDGET_MS = 12 * 60 * 1000;
+
+/** Save matched tracks on this stride so a stopped run can continue. */
+export const PLAYLIST_MATCH_SAVE_EVERY = 25;
+
+/**
+ * Playlists mirrored on one all-library run. A large playlist can use the
+ * whole run; the rest wait for later crons.
  */
 export const PLAYLIST_SYNC_BATCH_SIZE = 5;
 

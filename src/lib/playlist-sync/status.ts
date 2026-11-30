@@ -8,13 +8,16 @@ import {
   LAST_RESULT_KEY,
   LIBRARY_KEY,
   LOCK_KEY,
+  lockIsActive,
   parseCursor,
   parseLibrarySnapshot,
   parseLock,
   parseQuota,
+  parseRunRequest,
   parseSyncReport,
   parseTargets,
   QUOTA_KEY,
+  RUN_REQUEST_KEY,
   SPOTIFY_REFRESH_KEY,
   TARGETS_KEY,
   YOUTUBE_REFRESH_KEY,
@@ -22,11 +25,11 @@ import {
 import { mergeLibrarySources } from "@/lib/playlist-sync/library";
 import {
   PLAYLIST_SYNC_CRON,
-  SYNC_LOCK_TTL_MS,
   YOUTUBE_SEARCH_DAILY_LIMIT,
   YOUTUBE_WRITE_DAILY_LIMIT,
 } from "@/lib/playlist-sync/limits";
 import { quotaForDay, youtubeQuotaDay } from "@/lib/playlist-sync/quota";
+import { nextPlaylistSyncRun } from "@/lib/playlist-sync/schedule";
 import type { PlaylistSyncEnv } from "@/lib/playlist-sync/sync";
 import type {
   PlaylistSyncKv,
@@ -95,6 +98,7 @@ export const buildPlaylistSyncStatus = async (
     lockRaw,
     cursorRaw,
     libraryRaw,
+    requestRaw,
   ] = await Promise.all([
     kv.get(SPOTIFY_REFRESH_KEY),
     kv.get(YOUTUBE_REFRESH_KEY),
@@ -105,6 +109,7 @@ export const buildPlaylistSyncStatus = async (
     kv.get(LOCK_KEY),
     kv.get(CURSOR_KEY),
     kv.get(LIBRARY_KEY),
+    kv.get(RUN_REQUEST_KEY),
   ]);
   const { invalid, sources } = readPlaylistSyncSources();
   const targets = parseTargets(targetsRaw);
@@ -116,6 +121,7 @@ export const buildPlaylistSyncStatus = async (
   const day = youtubeQuotaDay(now);
   const quota = quotaForDay(parseQuota(quotaRaw), day);
   const lock = parseLock(lockRaw);
+  const request = parseRunRequest(requestRaw);
   const site = getSiteUrl();
 
   return {
@@ -139,12 +145,15 @@ export const buildPlaylistSyncStatus = async (
     lastResult: parseSyncReport(lastRaw),
     missingSecrets: missingPlaylistSyncSecrets(env),
     mode: playlistSyncMode,
+    nextScheduledRun: nextPlaylistSyncRun(now),
     playlistsFound: activeSources.length,
+    queued: Boolean(request),
+    queuedSourceId: request?.sourceId ?? null,
     redirectUris: {
       spotify: `${site}${SPOTIFY_CALLBACK_PATH}`,
       youtube: `${site}${YOUTUBE_CALLBACK_PATH}`,
     },
-    running: Boolean(lock && now - lock.startedAt < SYNC_LOCK_TTL_MS),
+    running: lockIsActive(lock, now),
     sources: activeSources.map((source) => sourceView(source, targets)),
     spotify: {
       authorised: Boolean(spotifyRefresh?.trim()),

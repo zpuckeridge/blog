@@ -7,6 +7,12 @@ import {
 } from "@/lib/playlist-sync/apple-playlist";
 import type { AppleLibraryPlaylist } from "@/lib/playlist-sync/apple-playlist";
 import {
+  isSyncBudgetError,
+  isSyncLockLostError,
+  pauseFor,
+  syncLockLostError,
+} from "@/lib/playlist-sync/budget";
+import {
   excludeApplePlaylistIds,
   playlistSyncMode,
   readPlaylistSyncSources,
@@ -17,12 +23,16 @@ import {
   LAST_RESULT_KEY,
   LIBRARY_KEY,
   LOCK_KEY,
+  lockIsActive,
   parseCursor,
   parseLock,
+  parsePlaylistWork,
   parseQuota,
   parseTargets,
   QUOTA_KEY,
+  RUN_REQUEST_KEY,
   TARGETS_KEY,
+  workKey,
 } from "@/lib/playlist-sync/kv";
 import {
   buildLibrarySources,
@@ -30,8 +40,10 @@ import {
   selectPlaylistBatch,
 } from "@/lib/playlist-sync/library";
 import {
+  PLAYLIST_MATCH_SAVE_EVERY,
   PLAYLIST_SYNC_BATCH_SIZE,
-  SYNC_LOCK_TTL_MS,
+  SYNC_LOCK_HEARTBEAT_MS,
+  SYNC_RUN_BUDGET_MS,
   UNMATCHED_REPORT_LIMIT,
   YOUTUBE_SEARCH_DAILY_LIMIT,
 } from "@/lib/playlist-sync/limits";
@@ -49,6 +61,7 @@ import {
 } from "@/lib/playlist-sync/quota";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
 import type { MatchSearchResult } from "@/lib/playlist-sync/resolve-match";
+import { readRunRequest } from "@/lib/playlist-sync/schedule";
 import {
   searchSpotifyTracks,
   spotifyFuzzyQuery,
@@ -66,6 +79,7 @@ import type {
   PlaylistSyncResult,
   PlaylistSyncSource,
   PlaylistTargets,
+  PlaylistWork,
   ServiceSyncResult,
   SourceTrack,
   UnmatchedTrack,
@@ -82,15 +96,25 @@ export interface PlaylistSyncEnv extends AppleMusicSigningEnv {
 }
 
 interface SyncBag {
+  clock: () => number;
+  deadlineMs: number;
   developerToken: string | null;
   kv: PlaylistSyncKv;
   lockOwner: string;
+  lockRenewedAt: number;
   memory: Map<string, CachedMatch>;
   musicUserToken: string | null;
   now: number;
+  pause: (ms: number) => Promise<void>;
   quota: YoutubeQuotaState;
   quotaDay: string;
   targets: PlaylistTargets;
+}
+
+export interface SyncPlaylistsOptions {
+  clock?: () => number;
+  deadlineMs?: number;
+  pause?: (ms: number) => Promise<void>;
 }
 
 const NO_SPOTIFY = "No Spotify match.";
@@ -124,17 +148,12 @@ const failedService = (
   unmatchedCount: unmatched.length,
 });
 
-const lockHeld = (
-  existing: ReturnType<typeof parseLock>,
-  now: number
-): boolean => Boolean(existing && now - existing.startedAt < SYNC_LOCK_TTL_MS);
-
 const acquireLock = async (
   kv: PlaylistSyncKv,
   now: number
 ): Promise<string | null> => {
   const existing = parseLock(await kv.get(LOCK_KEY));
-  if (lockHeld(existing, now)) {
+  if (lockIsActive(existing, now)) {
     return null;
   }
 
@@ -152,13 +171,36 @@ const renewLock = async (
   kv: PlaylistSyncKv,
   owner: string,
   now: number
-): Promise<void> => {
+): Promise<boolean> => {
   const existing = parseLock(await kv.get(LOCK_KEY));
   if (existing?.owner !== owner) {
-    return;
+    return false;
   }
 
   await kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }));
+  return true;
+};
+
+const heartbeatLock = async (bag: SyncBag, force = false): Promise<boolean> => {
+  const now = bag.clock();
+  if (!force && now - bag.lockRenewedAt < SYNC_LOCK_HEARTBEAT_MS) {
+    return true;
+  }
+
+  const renewed = await renewLock(bag.kv, bag.lockOwner, now);
+  if (renewed) {
+    bag.lockRenewedAt = now;
+  }
+
+  return renewed;
+};
+
+const continueRun = (bag: SyncBag): Promise<boolean> => {
+  if (bag.clock() >= bag.deadlineMs) {
+    return Promise.resolve(false);
+  }
+
+  return heartbeatLock(bag);
 };
 
 const releaseLock = async (
@@ -285,126 +327,452 @@ const matchYoutubeTrack = async (
   lists.youtubeUnmatched.push(unmatchedFrom(track, reason));
 };
 
-const matchFrom = async (
+const emptyWork = (source: PlaylistSyncSource, now: number): PlaylistWork => ({
+  appleComplete: false,
+  appleNext: null,
+  applePlaylistId: source.applePlaylistId,
+  appleTruncated: false,
+  catalogPending: false,
+  matchedThrough: 0,
+  sourceId: source.id,
+  spotifyDone: false,
+  spotifyIds: [],
+  spotifyUnmatched: [],
+  spotifyUnmatchedCount: 0,
+  spotifyWritten: 0,
+  tracks: [],
+  updatedAt: now,
+  youtubeDone: false,
+  youtubeIds: [],
+  youtubeUnmatched: [],
+  youtubeUnmatchedCount: 0,
+});
+
+const saveWork = async (bag: SyncBag, work: PlaylistWork): Promise<void> => {
+  const stored: PlaylistWork = { ...work, updatedAt: bag.clock() };
+  await bag.kv.put(workKey(work.sourceId), JSON.stringify(stored));
+};
+
+const loadWork = async (
   bag: SyncBag,
-  tracks: readonly SourceTrack[],
-  index: number,
+  source: PlaylistSyncSource
+): Promise<PlaylistWork> => {
+  const parsed = parsePlaylistWork(await bag.kv.get(workKey(source.id)));
+  if (
+    !parsed ||
+    parsed.sourceId !== source.id ||
+    parsed.applePlaylistId !== source.applePlaylistId
+  ) {
+    return emptyWork(source, bag.clock());
+  }
+
+  return parsed;
+};
+
+const partialService = (
+  auth: ServiceAuth,
+  unmatched: readonly UnmatchedTrack[],
+  unmatchedCount: number,
+  partial: boolean
+): ServiceSyncResult => ({
+  ...authResult(auth),
+  partial,
+  unmatched: unmatched.slice(0, UNMATCHED_REPORT_LIMIT),
+  unmatchedCount,
+});
+
+const resultFor = (
+  source: PlaylistSyncSource,
+  work: PlaylistWork,
+  spotify: ServiceSyncResult,
+  youtube: ServiceSyncResult,
+  deferred: boolean,
+  appleError: string | null = null
+): PlaylistSyncResult => ({
+  appleCount: work.tracks.length,
+  appleError,
+  appleTruncated: work.appleTruncated,
+  deferred,
+  id: source.id,
+  name: source.name,
+  spotify,
+  youtube,
+});
+
+const countUnmatched = (
+  before: number,
+  list: UnmatchedTrack[],
+  count: number
+): number => {
+  if (list.length === before) {
+    return count;
+  }
+
+  if (list.length > UNMATCHED_REPORT_LIMIT) {
+    list.pop();
+  }
+
+  return count + 1;
+};
+
+interface AppleStep {
+  error: string | null;
+  resume: boolean;
+}
+
+const APPLE_SIGNING = "Apple Music signing secrets are not configured.";
+const APPLE_TOKEN =
+  "Apple Music could not be read. Renew the Music User Token.";
+
+const readAppleWork = async (
+  bag: SyncBag,
+  source: PlaylistSyncSource,
+  work: PlaylistWork
+): Promise<AppleStep> => {
+  if (!bag.developerToken) {
+    return { error: APPLE_SIGNING, resume: false };
+  }
+
+  try {
+    const read = await fetchApplePlaylistTracks(
+      bag.developerToken,
+      bag.musicUserToken,
+      source.applePlaylistId,
+      {
+        catalogPending: work.appleComplete && work.catalogPending,
+        continueRun: () => continueRun(bag),
+        resumeUrl: work.appleComplete ? null : work.appleNext,
+        tracks: work.tracks,
+      }
+    );
+    if (!read) {
+      return { error: APPLE_TOKEN, resume: false };
+    }
+
+    work.tracks = [...read.tracks];
+    work.appleTruncated ||= read.truncated;
+    work.appleNext = read.complete ? null : read.next;
+    work.appleComplete = read.complete;
+    work.catalogPending = read.catalogPending;
+    await saveWork(bag, work);
+    return { error: null, resume: false };
+  } catch (error) {
+    if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+      throw error;
+    }
+
+    return {
+      error: errorMessage(error, "Apple Music could not be read."),
+      resume: work.tracks.length > 0,
+    };
+  }
+};
+
+const saveMatchProgress = async (
+  bag: SyncBag,
+  work: PlaylistWork
+): Promise<void> => {
+  await saveWork(bag, work);
+  await persistQuota(bag);
+};
+
+const matchNextTrack = async (
+  bag: SyncBag,
+  work: PlaylistWork,
   spotify: ServiceAuth,
   youtube: ServiceAuth,
   lists: MatchLists
-): Promise<MatchLists> => {
-  const track = tracks[index];
-  if (!track) {
-    return lists;
+): Promise<void> => {
+  if (work.matchedThrough >= work.tracks.length) {
+    await saveMatchProgress(bag, work);
+    return;
   }
 
+  if (!(await continueRun(bag))) {
+    await saveMatchProgress(bag, work);
+    return;
+  }
+
+  const track = work.tracks[work.matchedThrough];
+  if (!track) {
+    return;
+  }
+
+  const spotifyBefore = lists.spotifyUnmatched.length;
+  const youtubeBefore = lists.youtubeUnmatched.length;
   await matchSpotifyTrack(bag, track, spotify, lists);
   await matchYoutubeTrack(bag, track, youtube, lists);
-  return matchFrom(bag, tracks, index + 1, spotify, youtube, lists);
+  work.spotifyUnmatchedCount = countUnmatched(
+    spotifyBefore,
+    lists.spotifyUnmatched,
+    work.spotifyUnmatchedCount
+  );
+  work.youtubeUnmatchedCount = countUnmatched(
+    youtubeBefore,
+    lists.youtubeUnmatched,
+    work.youtubeUnmatchedCount
+  );
+  work.matchedThrough += 1;
+  if (work.matchedThrough % PLAYLIST_MATCH_SAVE_EVERY === 0) {
+    await saveMatchProgress(bag, work);
+  }
+
+  await matchNextTrack(bag, work, spotify, youtube, lists);
 };
 
-const matchServices = (
+const matchWork = (
   bag: SyncBag,
-  tracks: readonly SourceTrack[],
+  work: PlaylistWork,
   spotify: ServiceAuth,
   youtube: ServiceAuth
-): Promise<MatchLists> =>
-  matchFrom(bag, tracks, 0, spotify, youtube, {
-    spotifyIds: [],
-    spotifyUnmatched: [],
-    youtubeIds: [],
-    youtubeUnmatched: [],
+): Promise<void> =>
+  matchNextTrack(bag, work, spotify, youtube, {
+    spotifyIds: work.spotifyIds,
+    spotifyUnmatched: work.spotifyUnmatched,
+    youtubeIds: work.youtubeIds,
+    youtubeUnmatched: work.youtubeUnmatched,
   });
+
+const writeSpotifyWork = async (
+  bag: SyncBag,
+  source: PlaylistSyncSource,
+  work: PlaylistWork,
+  spotify: ServiceAuth
+): Promise<ServiceSyncResult> => {
+  if (!spotify.token) {
+    work.spotifyDone = true;
+    return partialService(
+      spotify,
+      work.spotifyUnmatched,
+      work.spotifyUnmatchedCount,
+      false
+    );
+  }
+
+  if (!(await continueRun(bag))) {
+    return partialService(
+      spotify,
+      work.spotifyUnmatched,
+      work.spotifyUnmatchedCount,
+      true
+    );
+  }
+
+  try {
+    const mirrored = await mirrorSpotify(
+      bag.kv,
+      bag.targets,
+      source,
+      spotify.token,
+      work.spotifyIds,
+      work.spotifyUnmatched,
+      {
+        clock: bag.clock,
+        deadlineMs: bag.deadlineMs,
+        onProgress: async (written) => {
+          work.spotifyWritten = written;
+          await saveWork(bag, work);
+          if (!(await heartbeatLock(bag, true))) {
+            throw syncLockLostError();
+          }
+        },
+        pause: bag.pause,
+        written: work.spotifyWritten,
+      }
+    );
+    work.spotifyDone = true;
+    await saveWork(bag, work);
+    return {
+      ...mirrored,
+      unmatched: work.spotifyUnmatched.slice(0, UNMATCHED_REPORT_LIMIT),
+      unmatchedCount: work.spotifyUnmatchedCount,
+    };
+  } catch (error) {
+    if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+      throw error;
+    }
+
+    const failed = failedService(spotify, error, work.spotifyUnmatched);
+    failed.unmatchedCount = work.spotifyUnmatchedCount;
+    return failed;
+  }
+};
+
+const writeYoutubeWork = async (
+  bag: SyncBag,
+  source: PlaylistSyncSource,
+  work: PlaylistWork,
+  youtube: ServiceAuth
+): Promise<ServiceSyncResult> => {
+  if (!youtube.token) {
+    work.youtubeDone = true;
+    return partialService(
+      youtube,
+      work.youtubeUnmatched,
+      work.youtubeUnmatchedCount,
+      false
+    );
+  }
+
+  if (!(await continueRun(bag))) {
+    return partialService(
+      youtube,
+      work.youtubeUnmatched,
+      work.youtubeUnmatchedCount,
+      true
+    );
+  }
+
+  if (!(await heartbeatLock(bag, true))) {
+    throw syncLockLostError();
+  }
+
+  try {
+    const mirrored = await mirrorYoutube(
+      bag.kv,
+      bag.targets,
+      source,
+      youtube.token,
+      work.youtubeIds,
+      work.youtubeUnmatched,
+      bag.quota,
+      bag.quotaDay
+    );
+    bag.quota = mirrored.quota;
+    work.youtubeDone = true;
+    await persistQuota(bag);
+    await saveWork(bag, work);
+    return {
+      ...mirrored.result,
+      unmatched: work.youtubeUnmatched.slice(0, UNMATCHED_REPORT_LIMIT),
+      unmatchedCount: work.youtubeUnmatchedCount,
+    };
+  } catch (error) {
+    if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+      throw error;
+    }
+
+    work.youtubeDone = true;
+    await saveWork(bag, work);
+    const failed = failedService(youtube, error, work.youtubeUnmatched);
+    failed.unmatchedCount = work.youtubeUnmatchedCount;
+    return failed;
+  }
+};
+
+interface PlaylistOutcome {
+  finished: boolean;
+  result: PlaylistSyncResult;
+}
 
 const syncSource = async (
   bag: SyncBag,
   source: PlaylistSyncSource,
   spotify: ServiceAuth,
   youtube: ServiceAuth
-): Promise<PlaylistSyncResult> => {
-  const result: PlaylistSyncResult = {
-    appleCount: 0,
-    appleError: null,
-    appleTruncated: false,
-    id: source.id,
-    name: source.name,
-    spotify: authResult(spotify),
-    youtube: authResult(youtube),
-  };
-
-  if (!bag.developerToken) {
-    result.appleError = "Apple Music signing secrets are not configured.";
-    return result;
-  }
-
-  let read: Awaited<ReturnType<typeof fetchApplePlaylistTracks>>;
-  try {
-    read = await fetchApplePlaylistTracks(
-      bag.developerToken,
-      bag.musicUserToken,
-      source.applePlaylistId
+): Promise<PlaylistOutcome> => {
+  const work = await loadWork(bag, source);
+  const spotifyView = (): ServiceSyncResult =>
+    partialService(
+      spotify,
+      work.spotifyUnmatched,
+      work.spotifyUnmatchedCount,
+      !work.spotifyDone
     );
-  } catch (error) {
-    result.appleError = errorMessage(error, "Apple Music could not be read.");
-    return result;
-  }
+  const youtubeView = (): ServiceSyncResult =>
+    partialService(
+      youtube,
+      work.youtubeUnmatched,
+      work.youtubeUnmatchedCount,
+      !work.youtubeDone
+    );
+  const deferred = (
+    spotifyResult: ServiceSyncResult,
+    youtubeResult: ServiceSyncResult,
+    appleError: string | null = null
+  ): PlaylistOutcome => ({
+    finished: false,
+    result: resultFor(
+      source,
+      work,
+      spotifyResult,
+      youtubeResult,
+      true,
+      appleError
+    ),
+  });
 
-  if (!read) {
-    result.appleError =
-      "Apple Music could not be read. Renew the Music User Token.";
-    return result;
-  }
-
-  result.appleCount = read.tracks.length;
-  result.appleTruncated = read.truncated;
-  let matched: Awaited<ReturnType<typeof matchServices>>;
   try {
-    matched = await matchServices(bag, read.tracks, spotify, youtube);
+    if (!work.appleComplete || work.catalogPending) {
+      const apple = await readAppleWork(bag, source, work);
+      if (apple.error) {
+        if (!apple.resume) {
+          await bag.kv.delete(workKey(source.id));
+        }
+
+        const outcome = resultFor(
+          source,
+          work,
+          authResult(spotify),
+          authResult(youtube),
+          apple.resume,
+          apple.error
+        );
+        return { finished: !apple.resume, result: outcome };
+      }
+
+      if (!work.appleComplete || work.catalogPending) {
+        return deferred(spotifyView(), youtubeView());
+      }
+    }
+
+    if (work.matchedThrough < work.tracks.length) {
+      await matchWork(bag, work, spotify, youtube);
+      if (work.matchedThrough < work.tracks.length) {
+        return deferred(spotifyView(), youtubeView());
+      }
+    }
+
+    let spotifyResult = spotifyView();
+    if (!work.spotifyDone) {
+      spotifyResult = await writeSpotifyWork(bag, source, work, spotify);
+      if (!work.spotifyDone) {
+        return deferred(spotifyResult, youtubeView());
+      }
+    }
+
+    let youtubeResult = youtubeView();
+    if (!work.youtubeDone) {
+      youtubeResult = await writeYoutubeWork(bag, source, work, youtube);
+      if (!work.youtubeDone) {
+        return deferred(spotifyResult, youtubeResult);
+      }
+    }
+
+    await bag.kv.delete(workKey(source.id));
+    return {
+      finished: true,
+      result: resultFor(source, work, spotifyResult, youtubeResult, false),
+    };
   } catch (error) {
-    result.spotify = failedService(spotify, error, []);
-    result.youtube = failedService(youtube, error, []);
-    await persistQuota(bag);
-    return result;
-  }
+    if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+      await saveWork(bag, work);
+      const spotifyResult = spotifyView();
+      if (isSyncLockLostError(error)) {
+        spotifyResult.error = error.message;
+      }
 
-  await persistQuota(bag);
-
-  if (spotify.token) {
-    try {
-      result.spotify = await mirrorSpotify(
-        bag.kv,
-        bag.targets,
-        source,
-        spotify.token,
-        matched.spotifyIds,
-        matched.spotifyUnmatched
-      );
-    } catch (error) {
-      result.spotify = failedService(spotify, error, matched.spotifyUnmatched);
+      return deferred(spotifyResult, youtubeView());
     }
-  }
 
-  if (youtube.token) {
-    try {
-      const mirrored = await mirrorYoutube(
-        bag.kv,
-        bag.targets,
-        source,
-        youtube.token,
-        matched.youtubeIds,
-        matched.youtubeUnmatched,
-        bag.quota,
-        bag.quotaDay
-      );
-      bag.quota = mirrored.quota;
-      result.youtube = mirrored.result;
-    } catch (error) {
-      result.youtube = failedService(youtube, error, matched.youtubeUnmatched);
-    }
+    const failedSpotify = failedService(spotify, error, work.spotifyUnmatched);
+    const failedYoutube = failedService(youtube, error, work.youtubeUnmatched);
+    await bag.kv.delete(workKey(source.id));
+    return {
+      finished: true,
+      result: resultFor(source, work, failedSpotify, failedYoutube, false),
+    };
   }
-
-  await persistQuota(bag);
-  return result;
 };
 
 interface BatchProgress {
@@ -413,6 +781,7 @@ interface BatchProgress {
   nextCursor: string | null;
   sourceId?: string;
   startedAt: number;
+  stoppedEarly: boolean;
 }
 
 const progressReport = (
@@ -458,18 +827,43 @@ const syncSources = async (
     return playlists;
   }
 
-  await renewLock(bag.kv, bag.lockOwner, Date.now());
-  playlists.push(await syncSource(bag, source, spotify, youtube));
+  if (bag.clock() >= bag.deadlineMs) {
+    progress.stoppedEarly = true;
+    if (progress.advanceCursor && storeProgress(progress.sourceId, playlists)) {
+      await writeSyncProgress(
+        bag.kv,
+        progressReport(progress.startedAt, progress.invalidSources, playlists),
+        { nextId: source.id }
+      );
+    }
+
+    return playlists;
+  }
+
+  if (!(await heartbeatLock(bag, true))) {
+    progress.stoppedEarly = true;
+    return playlists;
+  }
+
+  const outcome = await syncSource(bag, source, spotify, youtube);
+  playlists.push(outcome.result);
   if (storeProgress(progress.sourceId, playlists)) {
     await writeSyncProgress(
       bag.kv,
       progressReport(progress.startedAt, progress.invalidSources, playlists),
       progress.advanceCursor
         ? {
-            nextId: cursorAfterPlaylist(selected, index, progress.nextCursor),
+            nextId: outcome.finished
+              ? cursorAfterPlaylist(selected, index, progress.nextCursor)
+              : source.id,
           }
         : null
     );
+  }
+
+  if (!outcome.finished) {
+    progress.stoppedEarly = true;
+    return playlists;
   }
 
   return syncSources(
@@ -660,7 +1054,8 @@ const runLockedSync = async (
   now: number,
   sourceId: string | undefined,
   lockOwner: string,
-  configured: ReturnType<typeof readPlaylistSyncSources>
+  configured: ReturnType<typeof readPlaylistSyncSources>,
+  options?: SyncPlaylistsOptions
 ): Promise<PlaylistSyncReport> => {
   let invalidSources = [...configured.invalid];
   const playlists: PlaylistSyncResult[] = [];
@@ -703,13 +1098,19 @@ const runLockedSync = async (
     }
 
     const quotaDay = youtubeQuotaDay(now);
+    const clock = options?.clock ?? ((): number => Date.now());
     const bag: SyncBag = {
+      clock,
+      deadlineMs:
+        options?.deadlineMs ?? Math.max(now, clock()) + SYNC_RUN_BUDGET_MS,
       developerToken,
       kv,
       lockOwner,
+      lockRenewedAt: clock(),
       memory: new Map(),
       musicUserToken: userToken,
       now,
+      pause: options?.pause ?? pauseFor,
       quota: quotaForDay(parseQuota(quotaRaw), quotaDay),
       quotaDay,
       targets: parseTargets(targetsRaw),
@@ -720,6 +1121,7 @@ const runLockedSync = async (
       nextCursor,
       sourceId,
       startedAt: now,
+      stoppedEarly: false,
     };
     await syncSources(bag, selected, 0, spotify, youtube, playlists, progress);
     const report = progressReport(now, invalidSources, playlists);
@@ -727,7 +1129,7 @@ const runLockedSync = async (
       await writeSyncProgress(
         kv,
         report,
-        advanceCursor ? { nextId: nextCursor } : null
+        advanceCursor && !progress.stoppedEarly ? { nextId: nextCursor } : null
       );
     }
 
@@ -765,7 +1167,8 @@ export const beginPlaylistSync = async (
   kv: PlaylistSyncKv,
   env: PlaylistSyncEnv,
   now = Date.now(),
-  sourceId?: string
+  sourceId?: string,
+  options?: SyncPlaylistsOptions
 ): Promise<PlaylistSyncBusy | PlaylistSyncStart> => {
   const configured = readPlaylistSyncSources();
   const lockOwner = await acquireLock(kv, now);
@@ -777,7 +1180,7 @@ export const beginPlaylistSync = async (
   }
 
   return {
-    done: runLockedSync(kv, env, now, sourceId, lockOwner, configured),
+    done: runLockedSync(kv, env, now, sourceId, lockOwner, configured, options),
     started: true,
   };
 };
@@ -786,12 +1189,28 @@ export const syncPlaylists = async (
   kv: PlaylistSyncKv,
   env: PlaylistSyncEnv,
   now = Date.now(),
-  sourceId?: string
+  sourceId?: string,
+  options?: SyncPlaylistsOptions
 ): Promise<PlaylistSyncReport> => {
-  const begun = await beginPlaylistSync(kv, env, now, sourceId);
+  const queued = sourceId ? null : await readRunRequest(kv);
+  const begun = await beginPlaylistSync(
+    kv,
+    env,
+    now,
+    sourceId ?? queued?.sourceId ?? undefined,
+    options
+  );
   if (!begun.started) {
     return begun.report;
   }
 
-  return begun.done;
+  const report = await begun.done;
+  const keepQueued =
+    Boolean(queued?.sourceId) &&
+    report.playlists.some((playlist) => playlist.deferred);
+  if (!keepQueued) {
+    await kv.delete(RUN_REQUEST_KEY);
+  }
+
+  return report;
 };
