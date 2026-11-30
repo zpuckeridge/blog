@@ -15,7 +15,7 @@ import {
 } from "@/lib/image-zoom-src";
 import type { ImageSize } from "@/lib/image-zoom-src";
 
-const ZOOM_TRANSITION_MS = 200;
+const ZOOM_TRANSITION_MS = 320;
 
 interface LockedBox {
   height: number;
@@ -129,11 +129,13 @@ export const useImageZoom = ({
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zoomSessionRef = useRef(0);
+  const pendingAspectRatioRef = useRef<number | null>(null);
   const [lockedBox, setLockedBox] = useState<LockedBox | null>(null);
   const [flyImage, setFlyImage] = useState<FlyImage | null>(null);
   const [overlaySrc, setOverlaySrc] = useState<string | null>(null);
   const [isOverlayMounted, setIsOverlayMounted] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
+  const isExpandedRef = useRef(false);
 
   const setSlotRef = useCallback((slot: HTMLElement | null) => {
     slotRef.current = slot;
@@ -142,6 +144,20 @@ export const useImageZoom = ({
 
   const reduceMotion = prefersReducedMotion();
   const transitionMs = reduceMotion ? 0 : ZOOM_TRANSITION_MS;
+
+  useEffect(() => {
+    isExpandedRef.current = isExpanded;
+  }, [isExpanded]);
+
+  const applyPendingAspectRatio = useCallback(() => {
+    const pending = pendingAspectRatioRef.current;
+    if (pending === null) {
+      return;
+    }
+
+    pendingAspectRatioRef.current = null;
+    setFlyImage((current) => withAspectRatio(current, pending));
+  }, []);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -176,6 +192,7 @@ export const useImageZoom = ({
     setIsExpanded(false);
     setFlyImage(null);
     setOverlaySrc(null);
+    pendingAspectRatioRef.current = null;
     unlockSlot();
     document.documentElement.classList.remove("image-zoom-open");
     const restore = restoreFocusRef.current ?? slotRef.current;
@@ -199,7 +216,12 @@ export const useImageZoom = ({
         return;
       }
 
-      setFlyImage((current) => withAspectRatio(current, aspectRatio));
+      if (isExpandedRef.current) {
+        setFlyImage((current) => withAspectRatio(current, aspectRatio));
+        return;
+      }
+
+      pendingAspectRatioRef.current = aspectRatio;
     };
 
     const cached = cachedImageSize(fly.zoomSrc);
@@ -299,18 +321,29 @@ export const useImageZoom = ({
 
   const handleFlyTransitionEnd = useCallback(
     (event: TransitionEvent<HTMLButtonElement>) => {
-      if (isExpanded || !isOverlayMounted) {
+      if (event.propertyName !== "width" && event.propertyName !== "height") {
         return;
       }
 
-      if (event.propertyName !== "width" && event.propertyName !== "height") {
+      if (isExpanded) {
+        applyPendingAspectRatio();
+        return;
+      }
+
+      if (!isOverlayMounted) {
         return;
       }
 
       clearCloseTimer();
       finishClose();
     },
-    [clearCloseTimer, finishClose, isExpanded, isOverlayMounted]
+    [
+      applyPendingAspectRatio,
+      clearCloseTimer,
+      finishClose,
+      isExpanded,
+      isOverlayMounted,
+    ]
   );
 
   const handleSlotClick = useCallback(
@@ -326,6 +359,11 @@ export const useImageZoom = ({
   );
 
   const setAspectRatio = useCallback((aspectRatio: number) => {
+    if (!isExpandedRef.current) {
+      pendingAspectRatioRef.current = aspectRatio;
+      return;
+    }
+
     setFlyImage((current) => withAspectRatio(current, aspectRatio));
   }, []);
 

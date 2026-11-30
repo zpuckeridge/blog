@@ -41,7 +41,7 @@ const ProjectsPage = ({ projects }: ProjectsPageProps) => {
                       )}
                       key={project.id}
                     >
-                      <TableCell>
+                      <TableCell className="pl-0">
                         <p className="whitespace-normal break-words text-sm opacity-100 transition-opacity group-hover:opacity-100">
                           {project.name}
                         </p>
@@ -53,7 +53,7 @@ const ProjectsPage = ({ projects }: ProjectsPageProps) => {
                             : project.year_completed || "Present"}
                         </p>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-right">
+                      <TableCell className="whitespace-nowrap pr-0 text-right">
                         {(() => {
                           if (project.status === "archived") {
                             return (

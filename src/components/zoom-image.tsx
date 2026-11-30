@@ -78,6 +78,7 @@ const ImageZoomSlot = ({
   lockedBox,
   prefetchZoomSrc,
   setSlotRef,
+  transitionMs,
   wrapElement,
 }: {
   aspectVideo: boolean;
@@ -89,6 +90,7 @@ const ImageZoomSlot = ({
   lockedBox: { height: number; width: number } | null;
   prefetchZoomSrc: () => void;
   setSlotRef: React.RefCallback<HTMLElement>;
+  transitionMs: number;
   wrapElement: "div" | "span";
 }) => {
   const Inner = wrapElement;
@@ -102,6 +104,10 @@ const ImageZoomSlot = ({
     slotSizeClass,
     !isDisabled && "[&_img]:cursor-zoom-in"
   );
+  const slotTransition =
+    lockedBox && transitionMs > 0
+      ? `width ${transitionMs}ms ${ZOOM_EASING}, height ${transitionMs}ms ${ZOOM_EASING}`
+      : undefined;
   const slotStyle = lockedBox
     ? {
         height: lockedBox.height,
@@ -109,6 +115,7 @@ const ImageZoomSlot = ({
         maxWidth: lockedBox.width,
         minHeight: lockedBox.height,
         minWidth: lockedBox.width,
+        transition: slotTransition,
         width: lockedBox.width,
       }
     : undefined;
@@ -173,7 +180,10 @@ const ImageZoomOverlay = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const [expandSettled, setExpandSettled] = useState(false);
   const viewport = useViewportSize();
+  const overlayFit =
+    isExpanded && (expandSettled || transitionMs === 0) ? "contain" : "cover";
   const transition = flyBoxTransition(transitionMs);
   const expandedFrame = fitImageFrame(
     flyImage.aspectRatio,
@@ -264,6 +274,17 @@ const ImageZoomOverlay = ({
     };
   }, [close]);
 
+  const onFlyTransitionEnd = (event: TransitionEvent<HTMLButtonElement>) => {
+    if (
+      isExpanded &&
+      (event.propertyName === "width" || event.propertyName === "height")
+    ) {
+      setExpandSettled(true);
+    }
+
+    handleFlyTransitionEnd(event);
+  };
+
   return createPortal(
     <dialog
       aria-label={flyImage.alt || "Zoomed image"}
@@ -289,13 +310,13 @@ const ImageZoomOverlay = ({
         aria-label="Close image zoom"
         className="fixed z-[51] border-0 bg-transparent p-0"
         onClick={close}
-        onTransitionEnd={handleFlyTransitionEnd}
+        onTransitionEnd={onFlyTransitionEnd}
         style={flyStyle}
         type="button"
       >
         <img
           alt={flyImage.alt}
-          className={cn("pointer-events-none size-full select-none")}
+          className="pointer-events-none size-full select-none"
           decoding="async"
           draggable={false}
           fetchPriority="high"
@@ -307,7 +328,7 @@ const ImageZoomOverlay = ({
           }}
           src={overlaySrc ?? flyImage.src}
           style={{
-            objectFit: "contain",
+            objectFit: overlayFit,
             objectPosition: "center",
           }}
         />
@@ -357,12 +378,14 @@ export const ImageZoom = ({
         lockedBox={lockedBox}
         prefetchZoomSrc={prefetchZoomSrc}
         setSlotRef={setSlotRef}
+        transitionMs={transitionMs}
         wrapElement={wrapElement}
       >
         {children}
       </ImageZoomSlot>
       {mounted && isOverlayMounted && flyImage ? (
         <ImageZoomOverlay
+          key={flyImage.src}
           backdropClassName={backdropClassName}
           close={close}
           flyImage={flyImage}

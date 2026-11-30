@@ -26,15 +26,16 @@ const AboutPage = ({ books, movies, credits }: AboutPageProps) => (
             I&apos;m a <Age /> year old{" "}
             <LinkWithIcon href="https://1689londonbaptistconfession.com/">
               Reformed Baptist
-            </LinkWithIcon>{" "}
-            born and raised in{" "}
+            </LinkWithIcon>
+            , born and raised in{" "}
             <LinkWithIcon href="https://maps.app.goo.gl/BikC7wpFxkio2f7A8">
               Australia
             </LinkWithIcon>
-            . Since childhood, I&apos;ve had a natural affinity for computers,
-            diving deep into video games, tinkering and taking apart old
-            computers. After graduating high school, I spent about 9 months
-            studying a dual degree of Psychology and Criminology.
+            . I&apos;ve loved computers since I was a kid, from video games to
+            pulling apart old machines to see how they worked. After high school
+            I spent about nine months studying a dual degree in Psychology and
+            Criminology with the intention of becoming a Police Officer or
+            working with the Australian Federal Police.
           </p>
 
           <div className="mx-auto flex gap-4 py-4">
@@ -56,23 +57,24 @@ const AboutPage = ({ books, movies, credits }: AboutPageProps) => (
           </div>
 
           <p>
-            I dropped out of university and travelled to the{" "}
+            I couldn&apos;t quite hack it (I hated it truthfully, screw stats
+            :p) so I left university and travelled to the{" "}
             <LinkWithIcon href="https://maps.app.goo.gl/7c5H8i3cnLwPFmKq9">
               United States
             </LinkWithIcon>{" "}
-            for about 3 months, working at a{" "}
+            for about three months to work as a counsellor at{" "}
             <LinkWithIcon href="https://www.camphighroad.org/">
-              Methodist Summer Camp
-            </LinkWithIcon>{" "}
-            with my mate, Jaydan Holmes. We met many wonderful people along the
-            way (he ended up marrying one of them)! We ended our trip with a
-            road trip across the country from{" "}
+              Camp Highroad
+            </LinkWithIcon>
+            , a Methodist summer camp, with my mate Jaydan Holmes. We met a lot
+            of wonderful people along the way, and he ended up marrying one of
+            them! We finished the trip by driving across the country from{" "}
             <LinkWithIcon href="https://maps.app.goo.gl/hSzzFMENPnHd4AXv6">
-              Loudown County Virginia
+              Loudoun County, Virginia
             </LinkWithIcon>{" "}
             to{" "}
             <LinkWithIcon href="https://maps.app.goo.gl/NM2AVWxE4wpJswuw5">
-              Los Angeles California
+              Los Angeles, California
             </LinkWithIcon>
             .
           </p>
@@ -94,18 +96,54 @@ const AboutPage = ({ books, movies, credits }: AboutPageProps) => (
             />
           </div>
           <p>
-            After coming back from the United States, I landed a job supporting
-            a small web hosting company called{" "}
-            <LinkWithIcon href="https://conetix.com.au/">Conetix</LinkWithIcon>.
-            All thanks to Jaydan&apos;s brother Dan for that! It was there that
-            my enthusiasm for web development and self-hosting really began to
-            take off.
+            When I got home, I landed a technical support job at a small web
+            hosting company called{" "}
+            <LinkWithIcon href="https://conetix.com.au/">Conetix</LinkWithIcon>,
+            thanks to Jaydan&apos;s brother Dan. That&apos;s where my interest
+            in web development and self-hosting really took off. I got into
+            Proxmox, Docker, Kubernetes and more, and I loved using open-source
+            software to build and host my own applications. After that I spent a
+            year as a junior cloud engineer at{" "}
+            <LinkWithIcon href="https://devdemand.co/">
+              Dev Demand Co
+            </LinkWithIcon>{" "}
+            with Dan Holmes, where I helped with Kubernetes deployments and
+            client projects.
           </p>
           <p>
-            I&apos;ve explored Proxmox, Docker, Kubernetes, and more, finding
-            satisfaction in using open-source software to build and host
-            applications. Nowadays, I&apos;m all about web development, that
-            software being - JavaScript, Astro, and TailwindCSS.
+            In 2021 I moved to an animation studio as a systems administrator
+            for{" "}
+            <LinkWithIcon href="https://www.pixelzoo.com.au">
+              Pixel Zoo
+            </LinkWithIcon>
+            . I supported around 200 staff, both in the studio and remote,
+            rolled out major network and hardware upgrades, and built a CephFS
+            storage cluster of about 500TB. I also kept the render farms running
+            so the studio could hit its deadlines. Lots of fun!
+          </p>
+          <p>
+            From there I joined{" "}
+            <LinkWithIcon href="https://www.rsp.com.au">
+              Rising Sun Pictures
+            </LinkWithIcon>{" "}
+            as an IT administrator for its new Brisbane office. I helped build
+            the office from scratch and looked after its hardware, networks and
+            users while the team grew from 12 to 65 people in about a year or
+            two.
+          </p>
+          <p>
+            Since 2024 I&apos;ve been the IT Operations Lead at{" "}
+            <LinkWithIcon href="https://starcompass.com.au/">
+              Star Compass
+            </LinkWithIcon>
+            , a disability support service. On the side I run{" "}
+            <LinkWithIcon href="https://obambulo.studio/">
+              obambulo studio
+            </LinkWithIcon>
+            , a small web studio that handles design, development and hosting
+            for clients, along with video and media work for churches. Most of
+            what I build now uses JavaScript, Astro and Tailwind CSS, hosted on
+            Cloudflare.
           </p>
         </div>
 

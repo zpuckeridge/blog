@@ -1,7 +1,10 @@
 .signature-path {
-  animation: draw-signature 30ms ease-in-out both;
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
+}
+
+.signature-animate .signature-path {
+  animation: draw-signature 30ms ease-in-out both;
 }
 
 @keyframes draw-signature {

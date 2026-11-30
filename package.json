@@ -59,7 +59,7 @@
     "react-doctor": "0.9.23",
     "tailwindcss": "^4.3.5",
     "typescript": "^7.0.2",
-    "ultracite": "8.3.1",
+    "ultracite": "8.3.2",
     "wrangler": "^4.169.1"
   },
   "overrides": {

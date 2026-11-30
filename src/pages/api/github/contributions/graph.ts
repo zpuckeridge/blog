@@ -2,7 +2,7 @@ import type { APIRoute } from "astro";
 
 import {
   fetchGitHubContributions,
-  getCachedGitHubContributions,
+  getCachedGitHubContributionsBundle,
   getGitHubToken,
   GITHUB_RESPONSE_HEADERS,
   GitHubContributionsError,
@@ -71,13 +71,13 @@ const getRateLimitResponse = (request: Request): Response | null => {
 };
 
 const getCachedContributionResponse = (username: string): Response | null => {
-  const contributions = getCachedGitHubContributions(username);
-  if (!contributions) {
+  const bundle = getCachedGitHubContributionsBundle(username);
+  if (!bundle) {
     return null;
   }
 
   return jsonWithHeaders(
-    { contributions },
+    { contributions: bundle.contributions, yearStats: bundle.yearStats },
     { status: 200 },
     GITHUB_RESPONSE_HEADERS
   );
@@ -114,9 +114,12 @@ export const GET: APIRoute = async ({ request }) => {
   }
 
   try {
-    const contributions = await fetchGitHubContributions(token, login);
+    const { contributions, yearStats } = await fetchGitHubContributions(
+      token,
+      login
+    );
     return jsonWithHeaders(
-      { contributions },
+      { contributions, yearStats },
       { status: 200 },
       GITHUB_RESPONSE_HEADERS
     );

@@ -45,7 +45,7 @@ const UsesPage = ({ sections }: { sections: UsesSection[] }) => (
         </div>
       </div>
 
-      <BackLink href="/about">../about</BackLink>
+      <BackLink href="/">../</BackLink>
     </div>
   </div>
 );

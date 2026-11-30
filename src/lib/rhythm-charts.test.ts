@@ -7,6 +7,8 @@ import {
   brisbaneWeekdayIndex,
   buildActivityCharts,
   CHART_HISTORY_DAYS,
+  countsTowardWorkChart,
+  isBrisbaneWeekend,
   sleepAxisFractions,
 } from "./rhythm-charts.ts";
 import { emptyRhythmStore } from "./rhythms.ts";
@@ -44,6 +46,37 @@ describe("weekday index", () => {
   it("treats 9 November 2026 as Monday", () => {
     assert.equal(brisbaneWeekdayIndex("2026-11-09"), 1);
     assert.equal(brisbaneWeekdayIndex("2026-11-13"), 5);
+  });
+
+  it("marks Saturday and Sunday as weekends in Brisbane", () => {
+    assert.equal(isBrisbaneWeekend("2026-11-14"), true);
+    assert.equal(isBrisbaneWeekend("2026-11-15"), true);
+    assert.equal(isBrisbaneWeekend("2026-11-13"), false);
+  });
+});
+
+describe("countsTowardWorkChart", () => {
+  const rollup = {
+    discordObservedMinutes: 0,
+    discordOnlineMinutes: 0,
+    homeMinutes: 400,
+    locationObservedMinutes: 600,
+    workMinutes: 0,
+  };
+
+  it("ignores weekend days with location but no work time", () => {
+    assert.equal(countsTowardWorkChart("2026-11-15", rollup), false);
+  });
+
+  it("counts weekend days when work time was logged", () => {
+    assert.equal(
+      countsTowardWorkChart("2026-11-15", { ...rollup, workMinutes: 45 }),
+      true
+    );
+  });
+
+  it("keeps weekday location samples even with zero work", () => {
+    assert.equal(countsTowardWorkChart("2026-11-12", rollup), true);
   });
 });
 
@@ -124,6 +157,34 @@ describe("buildActivityCharts", () => {
     assert.equal(day?.bar, 400);
     assert.equal(day?.healthy, 300);
     assert.equal(day?.unhealthy, 100);
+  });
+
+  it("omits weekend days from the at-work chart unless work time was logged", () => {
+    const status = emptyStatusHistoryStore();
+    status.days["2026-11-08"] = {
+      discordObservedMinutes: 0,
+      discordOnlineMinutes: 0,
+      homeMinutes: 500,
+      locationObservedMinutes: 700,
+      workMinutes: 0,
+    };
+    status.days["2026-11-09"] = {
+      discordObservedMinutes: 0,
+      discordOnlineMinutes: 0,
+      homeMinutes: 100,
+      locationObservedMinutes: 220,
+      workMinutes: 90,
+    };
+
+    const { place, weekWork } = chartsFrom(emptyRhythmStore(), status);
+    const saturday = place.points.find((point) => point.date === "2026-11-08");
+    const sunday = place.points.find((point) => point.date === "2026-11-09");
+    assert.equal(saturday?.bar, null);
+    assert.equal(saturday?.healthy, null);
+    assert.equal(sunday?.bar, 120);
+    assert.equal(sunday?.healthy, 90);
+    assert.equal(sunday?.unhealthy, 30);
+    assert.equal(weekWork.days[5]?.text, "–");
   });
 
   it("stacks time at home under time away from home", () => {

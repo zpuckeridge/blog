@@ -1,15 +1,20 @@
 ---
+import ContributionSummary from "@/components/contribution-summary";
+import { formatContributionPopover } from "@/lib/contribution-day-activity";
+import type { ContributionCollectionStats } from "@/lib/contribution-summary";
 import { getContributionColor, summarizeContributions } from "@/lib/contributions-graph";
 import type { ContributionDay } from "@/lib/github-contributions";
+import type { CursorUsageSnapshot } from "@/lib/cursor-usage";
 
 interface Props {
   contributions: ContributionDay[];
+  cursorUsage?: CursorUsageSnapshot | null;
+  yearStats?: ContributionCollectionStats | null;
 }
 
-const { contributions } = Astro.props;
+const { contributions, cursorUsage = null, yearStats = null } = Astro.props;
 const {
   currentYear,
-  formatDayLabel,
   maxContributionCount,
   todayIso,
   weeks,
@@ -34,7 +39,10 @@ const initialTabDate = todayIso || firstDayDate;
               {week.map((day) =>
                 day ? (
                   <button
-                    aria-label={formatDayLabel(day)}
+                    aria-label={formatContributionPopover(day).replaceAll(
+                      "\n",
+                      ", "
+                    )}
                     class:list={[
                       "contribution-day h-[9px] w-[9px]",
                       getContributionColor(
@@ -44,7 +52,7 @@ const initialTabDate = todayIso || firstDayDate;
                       day.date === todayIso && "contribution-day-today",
                     ]}
                     data-contribution-day
-                    data-label={formatDayLabel(day)}
+                    data-label={formatContributionPopover(day)}
                     tabindex={day.date === initialTabDate ? 0 : -1}
                     type="button"
                   />
@@ -56,9 +64,12 @@ const initialTabDate = todayIso || firstDayDate;
           ))
       }
     </div>
-    <div class="text-muted-foreground text-sm" data-contribution-summary>
-      {`${yearTotalContributions} contribution${yearTotalContributions === 1 ? "" : "s"} in ${currentYear}`}
-    </div>
+    <ContributionSummary
+      cursorUsage={cursorUsage}
+      year={currentYear}
+      yearStats={yearStats}
+      yearTotalContributions={yearTotalContributions}
+    />
   </div>
 </div>
 
@@ -77,7 +88,7 @@ const initialTabDate = todayIso || firstDayDate;
         tooltip.dataset.contributionTooltip = "";
         tooltip.setAttribute("role", "tooltip");
         tooltip.className =
-          "pointer-events-none fixed z-50 hidden w-max max-w-[16rem] -translate-x-1/2 -translate-y-full rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground text-xs shadow-md";
+          "pointer-events-none fixed z-50 hidden w-max max-w-[18rem] -translate-x-1/2 -translate-y-full whitespace-pre-line rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground text-xs shadow-md";
         document.body.append(tooltip);
       }
 

@@ -2,11 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import useSWR from "swr";
 
+import ContributionSummary from "@/components/contribution-summary";
+import { formatContributionPopover } from "@/lib/contribution-day-activity";
+import type { ContributionCollectionStats } from "@/lib/contribution-summary";
 import {
   getContributionColor,
   summarizeContributions,
 } from "@/lib/contributions-graph";
-import { formatPublishedLongDate } from "@/lib/format-in-brisbane";
 import type { ContributionDay } from "@/lib/github-contributions";
 import { siteLocale } from "@/lib/site";
 import { cn } from "@/lib/utils";
@@ -20,6 +22,7 @@ interface ContributionsPayload {
   contributions?: ContributionDay[];
   error?: string;
   resetTime?: number | string;
+  yearStats?: ContributionCollectionStats | null;
 }
 
 interface HoverState {
@@ -60,7 +63,10 @@ const fetcher = async (url: string) => {
   }
 
   const list = data.contributions ?? [];
-  return list as ContributionDay[];
+  return {
+    contributions: list as ContributionDay[],
+    yearStats: data.yearStats ?? null,
+  };
 };
 
 const useContributionLazyLoading = (
@@ -212,7 +218,10 @@ const ContributionsGrid = ({
           {week.map((day, dayIndex) =>
             day ? (
               <button
-                aria-label={`${day.contributionCount} contribution${day.contributionCount === 1 ? "" : "s"} on ${formatPublishedLongDate(day.date)}`}
+                aria-label={formatContributionPopover(day).replaceAll(
+                  "\n",
+                  ", "
+                )}
                 className={cn(
                   "contribution-day h-[9px] w-[9px]",
                   getContributionColor(
@@ -272,11 +281,11 @@ const ContributionsTooltip = ({ hover }: { hover: HoverState | null }) =>
   hover
     ? createPortal(
         <div
-          className="pointer-events-none fixed z-50 w-max max-w-[16rem] -translate-x-1/2 -translate-y-full rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground text-xs shadow-md"
+          className="pointer-events-none fixed z-50 w-max max-w-[18rem] -translate-x-1/2 -translate-y-full whitespace-pre-line rounded-md border border-border bg-popover px-3 py-2 text-popover-foreground text-xs shadow-md"
           role="tooltip"
           style={{ left: hover.left, top: hover.top }}
         >
-          {`${hover.day.contributionCount} contribution${hover.day.contributionCount === 1 ? "" : "s"} on ${formatPublishedLongDate(hover.day.date)}`}
+          {formatContributionPopover(hover.day)}
         </div>,
         document.body
       )
@@ -295,22 +304,29 @@ const ContributionsGraph = ({
   );
 
   const {
-    data: contributions = initialContributions ?? [],
+    data: fetched,
     error: fetchError,
     isLoading,
-  } = useSWR<ContributionDay[]>(
+  } = useSWR<{
+    contributions: ContributionDay[];
+    yearStats: ContributionCollectionStats | null;
+  }>(
     shouldFetch && !hasInitialContributions
       ? `/api/github/contributions/graph?username=${encodeURIComponent(username)}`
       : null,
     fetcher,
     {
       dedupingInterval: 1000 * 60 * 30,
-      fallbackData: initialContributions,
+      fallbackData: initialContributions
+        ? { contributions: initialContributions, yearStats: null }
+        : undefined,
       revalidateIfStale: false,
       revalidateOnFocus: false,
     }
   );
 
+  const contributions = fetched?.contributions ?? initialContributions ?? [];
+  const yearStats = fetched?.yearStats ?? null;
   const summary = summarizeContributions(contributions);
   const {
     currentYear,
@@ -369,12 +385,11 @@ const ContributionsGraph = ({
             todayIso={todayIso}
             weeks={weeks}
           />
-          <div
-            className="text-muted-foreground text-sm"
-            suppressHydrationWarning
-          >
-            {`${yearTotalContributions} contribution${yearTotalContributions === 1 ? "" : "s"} in ${currentYear}`}
-          </div>
+          <ContributionSummary
+            year={currentYear}
+            yearStats={yearStats}
+            yearTotalContributions={yearTotalContributions}
+          />
           <ContributionsTooltip hover={hover} />
         </div>
       )}

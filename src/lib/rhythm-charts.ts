@@ -21,7 +21,10 @@ import {
   parseStatusHistoryStore,
   STATUS_HISTORY_KV_KEY,
 } from "@/lib/status-history";
-import type { StatusHistoryStore } from "@/lib/status-history";
+import type {
+  DailyStatusRollup,
+  StatusHistoryStore,
+} from "@/lib/status-history";
 
 export const CHART_DAYS = ACTIVITY_DISPLAY_DAYS;
 export const BASELINE_SHIFT = ACTIVITY_DISPLAY_DAYS;
@@ -174,6 +177,45 @@ export const brisbaneWeekdayIndex = (isoDate: string): number => {
   const name = weekdayFormatter.format(new Date(`${isoDate}T12:00:00+10:00`));
   const index = WEEKDAY_NAMES.indexOf(name);
   return index === -1 ? 0 : index;
+};
+
+export const isBrisbaneWeekend = (isoDate: string): boolean => {
+  const index = brisbaneWeekdayIndex(isoDate);
+  return index === 0 || index === 6;
+};
+
+/** Whether a Brisbane calendar day belongs on the “At work” chart and its averages. */
+export const countsTowardWorkChart = (
+  isoDate: string,
+  rollup: DailyStatusRollup | undefined
+): boolean => {
+  if (!rollup) {
+    return false;
+  }
+  if (isBrisbaneWeekend(isoDate)) {
+    return rollup.workMinutes > 0;
+  }
+  return rollup.locationObservedMinutes > 0;
+};
+
+const workMinutesForWorkChart = (
+  isoDate: string,
+  rollup: DailyStatusRollup | undefined
+): number | null => {
+  if (!rollup || !countsTowardWorkChart(isoDate, rollup)) {
+    return null;
+  }
+  return rollup.workMinutes;
+};
+
+const awayMinutesForWorkChart = (
+  isoDate: string,
+  rollup: DailyStatusRollup | undefined
+): number | null => {
+  if (!rollup || !countsTowardWorkChart(isoDate, rollup)) {
+    return null;
+  }
+  return Math.max(0, rollup.locationObservedMinutes - rollup.homeMinutes);
 };
 
 const formatChartDay = (isoDate: string): string =>
@@ -913,13 +955,9 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
   const mealTotals = meals.map((tally) =>
     tally === null ? null : tally.healthy + tally.unhealthy
   );
-  const workHistory = historyDates.map((isoDate) => {
-    const rollup = source.status.days[isoDate];
-    if (!rollup || rollup.locationObservedMinutes <= 0) {
-      return null;
-    }
-    return rollup.workMinutes;
-  });
+  const workHistory = historyDates.map((isoDate) =>
+    workMinutesForWorkChart(isoDate, source.status.days[isoDate])
+  );
   const work = chartTail(workHistory);
   const awayHistory = historyDates.map((isoDate) => {
     const rollup = source.status.days[isoDate];
@@ -929,7 +967,11 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     return Math.max(0, rollup.locationObservedMinutes - rollup.homeMinutes);
   });
   const away = chartTail(awayHistory);
-  const elsewhere = away.map((out, index) => {
+  const awayForPlaceHistory = historyDates.map((isoDate) =>
+    awayMinutesForWorkChart(isoDate, source.status.days[isoDate])
+  );
+  const awayForPlace = chartTail(awayForPlaceHistory);
+  const elsewhere = awayForPlace.map((out, index) => {
     const atWork = work[index];
     if (
       out === null ||
@@ -941,7 +983,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     }
     return Math.max(0, out - atWork);
   });
-  const placeTotals = away.map((out, index) => {
+  const placeTotals = awayForPlace.map((out, index) => {
     const atWork = work[index];
     if (
       out === null ||
@@ -1127,7 +1169,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     labelFor: (index) => {
       const date = formatChartDay(dates[index] ?? "");
       const atWork = work[index];
-      const out = away[index];
+      const out = awayForPlace[index];
       if (
         atWork === null ||
         atWork === undefined ||
@@ -1528,13 +1570,9 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
       (label, value) => `${label}, ${formatHeatmapMinutesLabel(value)}`
     );
 
-  const weekWork = weekValue((isoDate) => {
-    const rollup = source.status.days[isoDate];
-    if (!rollup || rollup.locationObservedMinutes <= 0) {
-      return null;
-    }
-    return rollup.workMinutes;
-  });
+  const weekWork = weekValue((isoDate) =>
+    workMinutesForWorkChart(isoDate, source.status.days[isoDate])
+  );
   const weekSteps = buildWeek(
     weekDates,
     (isoDate) => numberOrNull(source.rhythms.days[isoDate]?.steps),

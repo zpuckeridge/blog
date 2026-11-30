@@ -73,7 +73,7 @@ export const summarizeContributions = (contributions: ContributionDay[]) => {
   const last365Days = contributions.slice(-365);
   const maxContributionCount = Math.max(
     0,
-    ...last365Days.map((d) => d.contributionCount)
+    ...last365Days.map((day) => day.contributionCount)
   );
   const currentYear = calendarYearInBrisbane();
   let yearTotalContributions = 0;

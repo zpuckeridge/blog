@@ -57,7 +57,7 @@ const SearchBar = ({
       value={searchTerm}
     />
 
-    <div className="absolute inset-y-px end-px my-auto flex h-full w-9 items-center justify-center-lg text-muted-foreground transition-colors duration-200 hover:text-blue-400 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-blue-600">
+    <div className="absolute inset-y-px end-px my-auto flex h-full w-9 items-center justify-center text-muted-foreground transition-colors duration-200 hover:text-blue-400 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50 dark:hover:text-blue-600">
       <RxMagnifyingGlass />
     </div>
   </div>
