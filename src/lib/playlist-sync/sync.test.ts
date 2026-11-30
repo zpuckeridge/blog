@@ -8,10 +8,15 @@ import {
   CURSOR_KEY,
   LAST_RESULT_KEY,
   LOCK_KEY,
+  QUOTA_KEY,
   TARGETS_KEY,
 } from "@/lib/playlist-sync/kv";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
-import { syncPlaylists } from "@/lib/playlist-sync/sync";
+import {
+  beginPlaylistSync,
+  syncPlaylists,
+  writeSyncProgress,
+} from "@/lib/playlist-sync/sync";
 import type { PlaylistSyncKv, SourceTrack } from "@/lib/playlist-sync/types";
 
 const memoryKv = (): PlaylistSyncKv => {
@@ -106,6 +111,105 @@ describe("syncPlaylists", () => {
     assert.equal(report.playlists.length, 0);
     const stored = await kv.get(LAST_RESULT_KEY);
     assert.equal(stored?.includes("playlists"), true);
+    assert.equal(await kv.get(LOCK_KEY), null);
+  });
+
+  it("keeps the lock until the background batch finishes", async () => {
+    const base = memoryKv();
+    const gate = Promise.withResolvers<boolean>();
+    const kv: PlaylistSyncKv = {
+      delete: (key) => base.delete(key),
+      get: async (key) => {
+        if (key === QUOTA_KEY) {
+          await gate.promise;
+        }
+
+        return base.get(key);
+      },
+      put: (key, value) => base.put(key, value),
+    };
+    const now = 1_700_000_000_000;
+    const begun = await beginPlaylistSync(kv, {}, now);
+    assert.equal(begun.started, true);
+    if (!begun.started) {
+      return;
+    }
+
+    const busy = await beginPlaylistSync(kv, {}, now);
+    assert.equal(busy.started, false);
+    if (busy.started) {
+      return;
+    }
+
+    assert.equal(busy.report.lockSkipped, true);
+    assert.notEqual(await base.get(LOCK_KEY), null);
+    gate.resolve(true);
+    await begun.done;
+    assert.equal(await base.get(LOCK_KEY), null);
+  });
+
+  it("saves the cursor and last result after each finished playlist", async () => {
+    const kv = memoryKv();
+    const startedAt = 1_700_000_000_000;
+    const playlist = {
+      appleCount: 1,
+      appleError: null,
+      appleTruncated: false,
+      id: "one",
+      name: "One",
+      spotify: {
+        added: 0,
+        auth: "missing" as const,
+        error: null,
+        partial: false,
+        playlistId: null,
+        removed: 0,
+        skippedWipe: false,
+        unmatched: [],
+        unmatchedCount: 0,
+        wrote: false,
+      },
+      youtube: {
+        added: 0,
+        auth: "missing" as const,
+        error: null,
+        partial: false,
+        playlistId: null,
+        removed: 0,
+        skippedWipe: false,
+        unmatched: [],
+        unmatchedCount: 0,
+        wrote: false,
+      },
+    };
+    await writeSyncProgress(
+      kv,
+      {
+        finishedAt: startedAt,
+        invalidSources: [],
+        lockSkipped: false,
+        playlists: [playlist],
+        startedAt,
+      },
+      { nextId: "two" }
+    );
+    const afterFirst = await kv.get(CURSOR_KEY);
+    assert.equal(afterFirst?.includes("two"), true);
+    await writeSyncProgress(
+      kv,
+      {
+        finishedAt: startedAt + 1,
+        invalidSources: [],
+        lockSkipped: false,
+        playlists: [playlist, { ...playlist, id: "two", name: "Two" }],
+        startedAt,
+      },
+      { nextId: "three" }
+    );
+    const stored = await kv.get(LAST_RESULT_KEY);
+    const afterSecond = await kv.get(CURSOR_KEY);
+    assert.equal(stored?.includes("two"), true);
+    assert.equal(afterSecond?.includes("three"), true);
   });
 
   it("leaves stored targets in place when the library cannot be listed", async () => {

@@ -3,7 +3,7 @@ import { readFiles } from "@directus/sdk";
 import { isDirectusAssetId } from "@/lib/directus-asset";
 import { withContentCache } from "@/lib/directus-content-cache";
 
-import directus from "./directus";
+import { getDirectus } from "./directus";
 
 export interface DirectusFileMeta {
   description: string | null;
@@ -52,7 +52,7 @@ export const getDirectusFileMeta = (
     `files:${unique.join(",")}`,
     async () => {
       try {
-        const files = (await directus.request(
+        const files = (await getDirectus().request(
           readFiles({
             fields: ["id", "title", "description", "filesize", "type"],
             filter: { id: { _in: unique } },

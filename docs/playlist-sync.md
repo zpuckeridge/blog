@@ -10,8 +10,9 @@ Each run reads playlists from Apple Music and writes the matched tracks to Spoti
 - **Targets.** Spotify and YouTube Music. A missing target is created as a private playlist on the first sync that has a matched track. The new id is stored in KV and reused.
 - **Cron.** `0 */6 * * *`, every six hours, on production only. Preview deployments do not run it.
 - **Batch.** `all-library` syncs about five playlists per run, then stops. A full pass of a large library takes several runs. One playlist at a time can still be requested with `sourceId`.
-- **Cursor.** KV key `playlist-sync:cursor` stores the source id the next full run starts at. After the batch it moves forward. The last batch in a cycle can be shorter than five. The cursor then returns to the first playlist. A playlist that has left Apple Music is skipped. Its mirror and its KV target are left in place.
-- **Lock.** `playlist-sync:lock` lasts 15 minutes. A second cron or manual run waits it out (`409` from the run route). The batch size keeps a run inside that lock and inside the Workers outbound request limit.
+- **Cursor.** KV key `playlist-sync:cursor` stores the source id the next full run starts at. It moves forward after each playlist in the batch, not only at the end. The last batch in a cycle can be shorter than five. The cursor then returns to the first playlist. A playlist that has left Apple Music is skipped. Its mirror and its KV target are left in place.
+- **Lock.** `playlist-sync:lock` lasts 15 minutes. The run route takes it, starts the batch, and returns straight away. A second cron or manual run waits it out (`409` from the run route). The lock is released when the batch finishes or throws. If the platform stops the background work first, the lock expires on its own. The batch size keeps a run inside that lock and inside the Workers outbound request limit.
+- **Progress.** After each playlist the batch writes `playlist-sync:last-result` and, for a full run, `playlist-sync:cursor`. A run that is cut off keeps the playlists it finished. The next run continues from the saved cursor.
 - **Slug.** A discovered playlist gets a stable lowercase id: the first 32 hex characters of the SHA-256 of its Apple id. Renaming the playlist in Apple Music does not change the id. A hand-listed source keeps its own id.
 
 Other KV keys in `LOCATION_KV`:
@@ -42,14 +43,14 @@ The secret is compared in constant time. A wrong or missing bearer token is `401
 
 The callback routes are browser redirects from Spotify or Google. They do not use the bearer secret. They check the `state` saved at start.
 
-| Method | Path                                  | Who calls it                                   |
-| ------ | ------------------------------------- | ---------------------------------------------- |
-| `POST` | `/api/playlist-sync/spotify/start`    | Admin. Returns a Spotify authorise URL.        |
-| `GET`  | `/api/playlist-sync/spotify/callback` | Spotify, after the account holder approves.    |
-| `POST` | `/api/playlist-sync/youtube/start`    | Admin. Returns a Google authorise URL.         |
-| `GET`  | `/api/playlist-sync/youtube/callback` | Google, after the account holder approves.     |
-| `POST` | `/api/playlist-sync/run`              | Admin. Runs the next batch, or one source.     |
-| `GET`  | `/api/playlist-sync/status`           | Admin. Mode, count, cursor, names, target ids. |
+| Method | Path                                  | Who calls it                                                                    |
+| ------ | ------------------------------------- | ------------------------------------------------------------------------------- |
+| `POST` | `/api/playlist-sync/spotify/start`    | Admin. Returns a Spotify authorise URL.                                         |
+| `GET`  | `/api/playlist-sync/spotify/callback` | Spotify, after the account holder approves.                                     |
+| `POST` | `/api/playlist-sync/youtube/start`    | Admin. Returns a Google authorise URL.                                          |
+| `GET`  | `/api/playlist-sync/youtube/callback` | Google, after the account holder approves.                                      |
+| `POST` | `/api/playlist-sync/run`              | Admin. Takes the lock and returns `202`. The batch continues in the background. |
+| `GET`  | `/api/playlist-sync/status`           | Admin. Mode, count, cursor, names, target ids.                                  |
 
 Authorise against `https://zacchary.me`. A preview deployment uses a different KV namespace, so a code granted there is not visible to production.
 
@@ -118,9 +119,9 @@ curl -s \
   https://zacchary.me/api/playlist-sync/status
 ```
 
-A run with an empty body syncs the next batch of about five playlists and advances `cursor`. It does not walk the whole library in one request.
+A run with an empty body answers `202` and `{ "started": true }` as soon as the lock is taken. The next batch of about five playlists continues in the background. It does not walk the whole library in that request. Poll status for `running`, `cursor`, and `lastResult`. `lastResult` and `cursor` update after each playlist, so a batch that stops early still leaves what it finished.
 
-To sync one playlist without moving the cursor, post `{ "sourceId": "<id>" }`. The id is the slug or the hand-listed id from `sources` on the status payload.
+To sync one playlist without moving the cursor, post `{ "sourceId": "<id>" }`. That run is backgrounded the same way. The id is the slug or the hand-listed id from `sources` on the status payload. The response is still `202` and `{ "started": true }`.
 
 Status includes:
 
@@ -131,7 +132,7 @@ Status includes:
 
 Until the first successful library read, `sources` is only the hand list. After that it is the stored library list, with any newer hand-listed playlist added. Target ids come from the hand list when set, otherwise from `playlist-sync:targets`.
 
-`409` means a sync is already running.
+`409` and `{ "started": false }` mean a sync is already running. The cron uses the same batch, including the save after each playlist, and waits for it to finish.
 
 ## YouTube quota
 

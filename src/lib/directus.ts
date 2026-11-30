@@ -1,20 +1,21 @@
-import { createDirectus, rest, staticToken } from "@directus/sdk";
-
-import { getDirectusUrl } from "@/lib/directus-config";
+import { directusClientFor } from "@/lib/directus-client";
 import { getDirectusToken } from "@/lib/directus-token";
 
-const DIRECTUS_TOKEN = getDirectusToken();
+/**
+ * Read the token when a request runs. Capturing it while this module first
+ * loads can see an empty Worker secret, and later requests then go out with
+ * no token.
+ */
+let warnedMissingToken = false;
 
-if (!DIRECTUS_TOKEN) {
-  console.warn(
-    "DIRECTUS_TOKEN is not set; Directus requests are unauthenticated."
-  );
-}
+export const getDirectus = () => {
+  const token = getDirectusToken();
+  if (!token?.trim() && !warnedMissingToken) {
+    warnedMissingToken = true;
+    console.warn(
+      "DIRECTUS_TOKEN is not set; Directus requests are unauthenticated."
+    );
+  }
 
-const baseDirectus = createDirectus(getDirectusUrl()).with(rest());
-
-const directus = DIRECTUS_TOKEN
-  ? baseDirectus.with(staticToken(DIRECTUS_TOKEN))
-  : baseDirectus;
-
-export default directus;
+  return directusClientFor(token);
+};

@@ -5,7 +5,7 @@ import { withContentCache } from "@/lib/directus-content-cache";
 import { isUnknownWorkInProgressFieldError } from "@/lib/directus-sdk-errors";
 import { isRemovedTimelinePostSlug } from "@/lib/removed-timeline";
 
-import directus from "./directus";
+import { getDirectus } from "./directus";
 
 const POST_FIELDS = [
   "id",
@@ -35,7 +35,7 @@ const requestPublishedPosts = async (query: {
   limit?: number;
 }): Promise<Post[]> => {
   try {
-    return (await directus.request(
+    return (await getDirectus().request(
       readItems("posts", {
         fields: [...POST_FIELDS],
         ...query,
@@ -46,7 +46,7 @@ const requestPublishedPosts = async (query: {
       throw error;
     }
 
-    return (await directus.request(
+    return (await getDirectus().request(
       readItems("posts", {
         fields: [...POST_FIELDS_WITHOUT_WIP],
         ...query,

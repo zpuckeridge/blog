@@ -15,7 +15,7 @@ import {
   isUnknownUsesSortFieldError,
 } from "@/lib/directus-sdk-errors";
 
-import directus from "./directus";
+import { getDirectus } from "./directus";
 
 const VIDEO_FIELDS = [
   "id",
@@ -53,7 +53,7 @@ const USE_FIELDS_WITHOUT_SORT = USE_FIELDS.filter(
 export const getNotes = (): Promise<Note[]> =>
   withContentCache("notes", async () => {
     try {
-      const notes = await directus.request(
+      const notes = await getDirectus().request(
         readItems("notes", {
           fields: [
             "id",
@@ -88,7 +88,7 @@ export const getNotes = (): Promise<Note[]> =>
 export const getVideos = (): Promise<Video[]> =>
   withContentCache("videos", async () => {
     try {
-      const videos = await directus.request(
+      const videos = await getDirectus().request(
         readItems("videos", {
           fields: [...VIDEO_FIELDS],
           filter: {
@@ -108,7 +108,7 @@ export const getVideos = (): Promise<Video[]> =>
 export const getVideoBySlug = (slug: string): Promise<Video | null> =>
   withContentCache(`video:${slug}`, async () => {
     try {
-      const videos = await directus.request(
+      const videos = await getDirectus().request(
         readItems("videos", {
           fields: [...VIDEO_FIELDS],
           filter: {
@@ -132,7 +132,7 @@ export const getVideoBySlug = (slug: string): Promise<Video | null> =>
 export const getBooks = (): Promise<Book[]> =>
   withContentCache("books", async () => {
     try {
-      const books = await directus.request(
+      const books = await getDirectus().request(
         readItems("books", {
           fields: [
             "id",
@@ -165,7 +165,7 @@ export const getBooks = (): Promise<Book[]> =>
 export const getMovies = (): Promise<Movie[]> =>
   withContentCache("movies", async () => {
     try {
-      const movies = await directus.request(
+      const movies = await getDirectus().request(
         readItems("movies", {
           fields: [
             "id",
@@ -197,7 +197,7 @@ export const getMovies = (): Promise<Movie[]> =>
 export const getCredits = (): Promise<Credit[]> =>
   withContentCache("credits", async () => {
     try {
-      const credits = await directus.request(
+      const credits = await getDirectus().request(
         readItems("credits", {
           fields: [
             "id",
@@ -232,7 +232,7 @@ export const getUses = (): Promise<UseItem[]> =>
     "uses",
     async () => {
       try {
-        const uses = await directus.request(
+        const uses = await getDirectus().request(
           readItems("uses", {
             fields: [...USE_FIELDS],
             filter: {
@@ -252,7 +252,7 @@ export const getUses = (): Promise<UseItem[]> =>
         }
 
         try {
-          const uses = await directus.request(
+          const uses = await getDirectus().request(
             readItems("uses", {
               fields: [...USE_FIELDS_WITHOUT_SORT],
               filter: {
@@ -276,7 +276,7 @@ export const getUses = (): Promise<UseItem[]> =>
 export const getProjects = (): Promise<Project[]> =>
   withContentCache("projects", async () => {
     try {
-      const projects = await directus.request(
+      const projects = await getDirectus().request(
         readItems("projects", {
           fields: [
             "id",
