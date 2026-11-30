@@ -333,8 +333,22 @@ const readApplePages = async (
 export interface AppleLibraryPlaylist {
   applePlaylistId: string;
   canEdit: boolean;
+  /** Catalog id from `playParams.globalId`, when Apple sends one. */
+  globalId: string | null;
+  /** Attribute `kind`, or `playParams.kind`, when Apple sends one. */
+  kind: string | null;
   name: string;
 }
+
+const playlistKind = (
+  attributes: Record<string, unknown> | null
+): string | null =>
+  asString(attributes?.kind) ??
+  asString(asRecord(attributes?.playParams)?.kind);
+
+const playlistGlobalId = (
+  attributes: Record<string, unknown> | null
+): string | null => asString(asRecord(attributes?.playParams)?.globalId);
 
 const libraryPlaylistFromItem = (
   value: unknown
@@ -354,6 +368,8 @@ const libraryPlaylistFromItem = (
   return {
     applePlaylistId,
     canEdit: attributes?.canEdit === true,
+    globalId: playlistGlobalId(attributes),
+    kind: playlistKind(attributes),
     name,
   };
 };

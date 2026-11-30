@@ -6,6 +6,7 @@ import { CURSOR_KEY, LIBRARY_KEY, TARGETS_KEY } from "@/lib/playlist-sync/kv";
 import {
   buildLibrarySources,
   cursorAfterPlaylist,
+  mergeLibrarySources,
   PLAYLIST_SLUG_HEX_LENGTH,
   playlistSlugFromAppleId,
   selectPlaylistBatch,
@@ -52,10 +53,34 @@ describe("playlist slug", () => {
 describe("library sources", () => {
   it("drops exclusions and keeps hand-listed sources", async () => {
     const listed: AppleLibraryPlaylist[] = [
-      { applePlaylistId: "p.one", canEdit: false, name: "From Apple" },
-      { applePlaylistId: "p.skip", canEdit: true, name: "Skip me" },
-      { applePlaylistId: "p.two", canEdit: true, name: "Two" },
-      { applePlaylistId: "p.two", canEdit: true, name: "Two again" },
+      {
+        applePlaylistId: "p.one",
+        canEdit: false,
+        globalId: null,
+        kind: null,
+        name: "From Apple",
+      },
+      {
+        applePlaylistId: "p.skip",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "Skip me",
+      },
+      {
+        applePlaylistId: "p.two",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "Two",
+      },
+      {
+        applePlaylistId: "p.two",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "Two again",
+      },
     ];
     const configured: PlaylistSyncSource[] = [
       {
@@ -81,6 +106,100 @@ describe("library sources", () => {
     assert.equal(sources[1]?.name, "Two");
     assert.equal(sources[1]?.id, await playlistSlugFromAppleId("p.two"));
     assert.equal(sources[2]?.id, "radio");
+  });
+
+  it("maps only Favourite Songs to Apple Music Favourites", async () => {
+    const listed: AppleLibraryPlaylist[] = [
+      {
+        applePlaylistId: "p.au",
+        canEdit: true,
+        globalId: null,
+        kind: "playlist",
+        name: "Favourite Songs",
+      },
+      {
+        applePlaylistId: "p.named",
+        canEdit: true,
+        globalId: null,
+        kind: "playlist",
+        name: "Favourite Songs",
+      },
+      {
+        applePlaylistId: "p.us",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "  Favorite   Songs ",
+      },
+      {
+        applePlaylistId: "p.loved",
+        canEdit: false,
+        globalId: null,
+        kind: "favorite-songs",
+        name: "Morceaux favoris",
+      },
+      {
+        applePlaylistId: "p.global",
+        canEdit: false,
+        globalId: "pl.favourite-songs",
+        kind: "playlist",
+        name: "Songs I love",
+      },
+      {
+        applePlaylistId: "p.mine",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "My Favourite Songs",
+      },
+      {
+        applePlaylistId: "p.two",
+        canEdit: true,
+        globalId: null,
+        kind: "playlist",
+        name: "Two",
+      },
+    ];
+    const sources = await buildLibrarySources(
+      listed,
+      [
+        {
+          applePlaylistId: "p.named",
+          id: "hand",
+          name: "Keep this",
+        },
+      ],
+      []
+    );
+
+    const nameOf = (applePlaylistId: string): string | undefined =>
+      sources.find((item) => item.applePlaylistId === applePlaylistId)?.name;
+    assert.equal(nameOf("p.au"), "Apple Music Favourites");
+    assert.equal(nameOf("p.named"), "Keep this");
+    assert.equal(nameOf("p.us"), "Apple Music Favourites");
+    assert.equal(nameOf("p.loved"), "Apple Music Favourites");
+    assert.equal(nameOf("p.global"), "Apple Music Favourites");
+    assert.equal(nameOf("p.mine"), "My Favourite Songs");
+    assert.equal(nameOf("p.two"), "Two");
+  });
+
+  it("renames a stored Favourite Songs row and leaves other names", () => {
+    const merged = mergeLibrarySources(
+      [
+        { applePlaylistId: "p.fav", id: "fav", name: "Favourite Songs" },
+        { applePlaylistId: "p.two", id: "two", name: "Two" },
+        { applePlaylistId: "p.hand", id: "old", name: "Favourite Songs" },
+      ],
+      [{ applePlaylistId: "p.hand", id: "hand", name: "Keep this" }]
+    );
+    assert.deepEqual(
+      merged.map((item) => [item.applePlaylistId, item.id, item.name]),
+      [
+        ["p.fav", "fav", "Apple Music Favourites"],
+        ["p.two", "two", "Two"],
+        ["p.hand", "hand", "Keep this"],
+      ]
+    );
   });
 });
 

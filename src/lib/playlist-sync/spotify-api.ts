@@ -326,6 +326,42 @@ export const createSpotifyPlaylist = async (
   return id;
 };
 
+export const readSpotifyPlaylistName = async (
+  accessToken: string,
+  playlistId: string
+): Promise<string | null> => {
+  const url = new URL(
+    `${SPOTIFY_API}/playlists/${encodeURIComponent(playlistId)}`
+  );
+  url.searchParams.set("fields", "name");
+  const body = await expectOk(
+    await spotifyRead(url.toString(), accessToken),
+    "Spotify"
+  );
+  return asString(asRecord(body)?.name);
+};
+
+export const renameSpotifyPlaylist = async (
+  accessToken: string,
+  playlistId: string,
+  name: string,
+  options?: SpotifyWriteOptions
+): Promise<void> => {
+  const settings = writeOptions(options);
+  await expectOk(
+    await spotifyWriteRetry({
+      body: { name },
+      clock: settings.clock,
+      deadlineMs: settings.deadlineMs,
+      method: "PUT",
+      pause: settings.pause,
+      token: accessToken,
+      url: `${SPOTIFY_API}/playlists/${encodeURIComponent(playlistId)}`,
+    }),
+    "Spotify"
+  );
+};
+
 const restoreSpotifyTracks = async (
   request: SpotifyRequest,
   uris: readonly string[],

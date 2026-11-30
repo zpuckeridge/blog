@@ -1,5 +1,6 @@
 import type { AppleLibraryPlaylist } from "@/lib/playlist-sync/apple-playlist";
 import { sha256Hex } from "@/lib/playlist-sync/http";
+import { mirrorTitleForPlaylist } from "@/lib/playlist-sync/mirror-name";
 import type { PlaylistSyncSource } from "@/lib/playlist-sync/types";
 
 /** Lowercase hex length. Fits the playlist sync slug rule (1–64 characters). */
@@ -58,7 +59,9 @@ const uniqueListed = (
  * Library playlists plus any hand-listed source Apple did not return.
  * Hand-listed sources win on the same Apple id. Exclusions apply only to
  * playlists that are not hand-listed. Order is the Apple id, so the cursor
- * stays put when names change.
+ * stays put when names change. Discovered Favourite Songs uses the mirror
+ * title Apple Music Favourites. Every other discovered playlist keeps its
+ * Apple Music name.
  */
 export const buildLibrarySources = async (
   listed: readonly AppleLibraryPlaylist[],
@@ -84,7 +87,7 @@ export const buildLibrarySources = async (
     generated.set(playlist.applePlaylistId, {
       applePlaylistId: playlist.applePlaylistId,
       id: slugFromHash(hashes[index] ?? "", taken),
-      name: playlist.name,
+      name: mirrorTitleForPlaylist(playlist),
     });
   }
 
@@ -120,7 +123,8 @@ export const buildLibrarySources = async (
 
 /**
  * Overlay the current hand list on a stored library snapshot. A configured
- * source with the same Apple id replaces the discovered row.
+ * source with the same Apple id replaces the discovered row. A stored
+ * Favourite Songs row is shown under its mirror title.
  */
 export const mergeLibrarySources = (
   discovered: readonly PlaylistSyncSource[],
@@ -132,7 +136,11 @@ export const mergeLibrarySources = (
   const seen = new Set<string>();
   const merged: PlaylistSyncSource[] = [];
   for (const source of discovered) {
-    const current = configuredByApple.get(source.applePlaylistId) ?? source;
+    const handListed = configuredByApple.get(source.applePlaylistId);
+    const current = handListed ?? {
+      ...source,
+      name: mirrorTitleForPlaylist(source),
+    };
     if (seen.has(current.applePlaylistId)) {
       continue;
     }

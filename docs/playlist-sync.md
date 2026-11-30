@@ -8,6 +8,7 @@ Each run reads playlists from Apple Music and writes the matched tracks to Spoti
 
 - **Source.** In `all-library` mode (the default) the run lists every playlist in the Apple Music library, including editorial playlists saved to the library. Hand-listed rows in `playlistSyncSources` still apply and win when the Apple id is the same.
 - **Targets.** Spotify and YouTube Music. A missing target is created as a private playlist on the first sync that has a matched track. The new id is stored in KV and reused.
+- **Mirror titles.** A discovered playlist keeps its Apple Music name. Apple's Favourite Songs library playlist is the exception: Spotify and YouTube Music both use the title `Apple Music Favourites`, so the copy does not clash with a playlist that already has the Apple name. The sync recognises that playlist by a Favourite Songs kind or id when Apple sends one, and otherwise by the name Favourite Songs or Favorite Songs. A per-account `p.…` id is not enough on its own. A hand-listed source with the same Apple id keeps the name from `playlistSyncSources`. If `playlist-sync:targets` already has a mirror for that playlist under another title, the sync renames that playlist and does not create a second one. Other mirrors are left with the title they were created with.
 - **Cron.** `0 */6 * * *`, every six hours, on production only. Preview deployments do not run it. This scheduled handler does all of the syncing.
 - **Manual run.** `POST /api/playlist-sync/run` does not sync in the request. It stores `playlist-sync:run-requested` and returns `202` with `{ "queued": true, "nextScheduledRun" }`. It does not take the lock. The next cron performs the sync and clears the flag. `409` means a sync is already running.
 - **Batch.** `all-library` aims for about five playlists per run. A large playlist can take the whole run. The rest wait. One playlist can be queued with `sourceId`. That cron syncs only that playlist and does not move the cursor. If it is still unfinished, the flag stays so the following cron continues it.
@@ -136,7 +137,7 @@ Status includes:
 - `queuedSourceId` — the queued playlist id, or null for the normal batch
 - `nextScheduledRun` — when the cron next fires, UTC
 - `running` — true only while the cron holds the lock
-- `sources` — each playlist’s `name`, `id`, `applePlaylistId`, `spotifyPlaylistId`, and `youtubePlaylistId`
+- `sources` — each playlist’s `name`, `id`, `applePlaylistId`, `spotifyPlaylistId`, and `youtubePlaylistId`. `name` is the mirror title. Favourite Songs is listed as `Apple Music Favourites`. Every other name is the Apple Music title, unless a hand-listed source set one.
 
 Until the first successful library read, `sources` is only the hand list. After that it is the stored library list, with any newer hand-listed playlist added. Target ids come from the hand list when set, otherwise from `playlist-sync:targets`.
 

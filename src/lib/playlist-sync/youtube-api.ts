@@ -309,6 +309,33 @@ export const createYoutubePlaylist = async (
   return id;
 };
 
+export const readYoutubePlaylistTitle = async (
+  accessToken: string,
+  playlistId: string
+): Promise<string | null> => {
+  const url = new URL(`${YOUTUBE_API}/playlists`);
+  url.searchParams.set("id", playlistId);
+  url.searchParams.set("part", "snippet");
+  const body = asRecord(await youtubeRead(url.toString(), accessToken, "GET"));
+  const items = body?.items;
+  const first = Array.isArray(items) ? asRecord(items[0]) : null;
+  const title = snippetText(asRecord(first?.snippet), "title");
+  return title.length > 0 ? title : null;
+};
+
+export const renameYoutubePlaylist = async (
+  accessToken: string,
+  playlistId: string,
+  name: string
+): Promise<void> => {
+  const url = new URL(`${YOUTUBE_API}/playlists`);
+  url.searchParams.set("part", "snippet");
+  await youtubeWrite(url.toString(), accessToken, "PUT", {
+    id: playlistId,
+    snippet: { description: MIRROR_DESCRIPTION, title: name },
+  });
+};
+
 const applyOperation = (
   accessToken: string,
   playlistId: string,

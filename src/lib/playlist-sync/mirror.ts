@@ -1,9 +1,20 @@
+import { isYoutubeQuotaError } from "@/lib/playlist-sync/http";
 import { TARGETS_KEY } from "@/lib/playlist-sync/kv";
-import { UNMATCHED_REPORT_LIMIT } from "@/lib/playlist-sync/limits";
+import {
+  UNMATCHED_REPORT_LIMIT,
+  YOUTUBE_WRITE_DAILY_LIMIT,
+} from "@/lib/playlist-sync/limits";
 import { multisetDelta, sameTrackOrder } from "@/lib/playlist-sync/match";
 import {
+  APPLE_MUSIC_FAVOURITES_TITLE,
+  mirrorTitleNeedsRename,
+} from "@/lib/playlist-sync/mirror-name";
+import { quotaForDay, takeYoutubeWrites } from "@/lib/playlist-sync/quota";
+import {
   createSpotifyPlaylist,
+  readSpotifyPlaylistName,
   readSpotifyTrackIds,
+  renameSpotifyPlaylist,
   writeSpotifyTrackIds,
 } from "@/lib/playlist-sync/spotify-api";
 import type { SpotifyWriteOptions } from "@/lib/playlist-sync/spotify-api";
@@ -19,6 +30,8 @@ import {
   applyYoutubeOperations,
   createYoutubePlaylist,
   readYoutubeItems,
+  readYoutubePlaylistTitle,
+  renameYoutubePlaylist,
 } from "@/lib/playlist-sync/youtube-api";
 import { planYoutubeOperations } from "@/lib/playlist-sync/youtube-plan";
 
@@ -63,6 +76,102 @@ export interface SpotifyMirrorHooks extends SpotifyWriteOptions {
   written?: number;
 }
 
+interface TitleAlignment {
+  partial: boolean;
+  renamed: boolean;
+}
+
+const unchangedTitle = (): TitleAlignment => ({
+  partial: false,
+  renamed: false,
+});
+
+const finishMirror = (
+  result: ServiceSyncResult,
+  title: TitleAlignment,
+  unmatched: readonly UnmatchedTrack[]
+): ServiceSyncResult =>
+  withUnmatched(
+    {
+      ...result,
+      partial: result.partial || title.partial,
+      wrote: result.wrote || title.renamed,
+    },
+    unmatched
+  );
+
+const alignSpotifyTitle = async (
+  accessToken: string,
+  playlistId: string,
+  name: string,
+  hooks?: SpotifyMirrorHooks
+): Promise<TitleAlignment> => {
+  if (name !== APPLE_MUSIC_FAVOURITES_TITLE) {
+    return unchangedTitle();
+  }
+
+  const current = await readSpotifyPlaylistName(accessToken, playlistId);
+  if (!mirrorTitleNeedsRename(name, current)) {
+    return unchangedTitle();
+  }
+
+  await renameSpotifyPlaylist(accessToken, playlistId, name, hooks);
+  return { partial: false, renamed: true };
+};
+
+const quotaBlocked = (
+  quota: YoutubeQuotaState,
+  day: string
+): TitleAlignment & { quota: YoutubeQuotaState } => ({
+  partial: true,
+  quota: { ...quotaForDay(quota, day), writeUnits: YOUTUBE_WRITE_DAILY_LIMIT },
+  renamed: false,
+});
+
+const alignYoutubeTitle = async (
+  accessToken: string,
+  playlistId: string,
+  name: string,
+  quota: YoutubeQuotaState,
+  day: string
+): Promise<TitleAlignment & { quota: YoutubeQuotaState }> => {
+  if (name !== APPLE_MUSIC_FAVOURITES_TITLE) {
+    return { ...unchangedTitle(), quota };
+  }
+
+  let current: string | null;
+  try {
+    current = await readYoutubePlaylistTitle(accessToken, playlistId);
+  } catch (error) {
+    if (!isYoutubeQuotaError(error)) {
+      throw error;
+    }
+
+    return quotaBlocked(quota, day);
+  }
+
+  if (!mirrorTitleNeedsRename(name, current)) {
+    return { ...unchangedTitle(), quota };
+  }
+
+  const next = takeYoutubeWrites(quota, day);
+  if (!next.allowed) {
+    return { partial: true, quota: next.quota, renamed: false };
+  }
+
+  try {
+    await renameYoutubePlaylist(accessToken, playlistId, name);
+  } catch (error) {
+    if (!isYoutubeQuotaError(error)) {
+      throw error;
+    }
+
+    return quotaBlocked(quota, day);
+  }
+
+  return { partial: false, quota: next.quota, renamed: true };
+};
+
 const playlistIdFor = (
   source: PlaylistSyncSource,
   targets: PlaylistTargets
@@ -83,15 +192,24 @@ export const mirrorSpotify = async (
   const base = emptyServiceResult("ok");
   let playlistId = playlistIdFor(source, targets);
   const resumed = (hooks?.written ?? 0) > 0 && playlistId.length > 0;
+  let title = unchangedTitle();
 
   if (!playlistId && desiredIds.length === 0) {
-    return withUnmatched(
+    return finishMirror(
       { ...base, skippedWipe: unmatched.length > 0 },
+      title,
       unmatched
     );
   }
 
-  if (!playlistId) {
+  if (playlistId) {
+    title = await alignSpotifyTitle(
+      accessToken,
+      playlistId,
+      source.name,
+      hooks
+    );
+  } else {
     playlistId = await createSpotifyPlaylist(accessToken, source.name, hooks);
     await rememberTarget(
       kv,
@@ -105,8 +223,9 @@ export const mirrorSpotify = async (
   if (resumed) {
     const start = Math.min(desiredIds.length, hooks?.written ?? 0);
     if (start >= desiredIds.length) {
-      return withUnmatched(
+      return finishMirror(
         { ...base, playlistId, wrote: start > 0 },
+        title,
         unmatched
       );
     }
@@ -115,13 +234,14 @@ export const mirrorSpotify = async (
       ...hooks,
       startIndex: start,
     });
-    return withUnmatched(
+    return finishMirror(
       {
         ...base,
         added: desiredIds.length - start,
         playlistId,
         wrote: true,
       },
+      title,
       unmatched
     );
   }
@@ -129,18 +249,22 @@ export const mirrorSpotify = async (
   const current = await readSpotifyTrackIds(accessToken, playlistId);
   const delta = multisetDelta(current, desiredIds);
   if (sameTrackOrder(current, desiredIds)) {
-    return withUnmatched({ ...base, playlistId }, unmatched);
+    return finishMirror({ ...base, playlistId }, title, unmatched);
   }
 
   if (desiredIds.length === 0) {
-    return withUnmatched({ ...base, playlistId, skippedWipe: true }, unmatched);
+    return finishMirror(
+      { ...base, playlistId, skippedWipe: true },
+      title,
+      unmatched
+    );
   }
 
   await writeSpotifyTrackIds(accessToken, playlistId, desiredIds, current, {
     ...hooks,
     startIndex: 0,
   });
-  return withUnmatched(
+  return finishMirror(
     {
       ...base,
       added: delta.added,
@@ -148,6 +272,7 @@ export const mirrorSpotify = async (
       removed: delta.removed,
       wrote: true,
     },
+    title,
     unmatched
   );
 };
@@ -167,18 +292,31 @@ export const mirrorYoutube = async (
     source.youtubePlaylistId?.trim() ||
     targets[source.id]?.youtubePlaylistId ||
     "";
+  let title = unchangedTitle();
+  let quotaState = quota;
 
   if (!playlistId && desiredIds.length === 0) {
     return {
-      quota,
-      result: withUnmatched(
+      quota: quotaState,
+      result: finishMirror(
         { ...base, skippedWipe: unmatched.length > 0 },
+        title,
         unmatched
       ),
     };
   }
 
-  if (!playlistId) {
+  if (playlistId) {
+    const aligned = await alignYoutubeTitle(
+      accessToken,
+      playlistId,
+      source.name,
+      quotaState,
+      day
+    );
+    title = aligned;
+    quotaState = aligned.quota;
+  } else {
     playlistId = await createYoutubePlaylist(accessToken, source.name);
     await rememberTarget(
       kv,
@@ -194,16 +332,17 @@ export const mirrorYoutube = async (
   const delta = multisetDelta(currentIds, desiredIds);
   if (sameTrackOrder(currentIds, desiredIds)) {
     return {
-      quota,
-      result: withUnmatched({ ...base, playlistId }, unmatched),
+      quota: quotaState,
+      result: finishMirror({ ...base, playlistId }, title, unmatched),
     };
   }
 
   if (desiredIds.length === 0) {
     return {
-      quota,
-      result: withUnmatched(
+      quota: quotaState,
+      result: finishMirror(
         { ...base, playlistId, skippedWipe: true },
+        title,
         unmatched
       ),
     };
@@ -214,12 +353,12 @@ export const mirrorYoutube = async (
     accessToken,
     playlistId,
     operations,
-    quota,
+    quotaState,
     day
   );
   return {
     quota: applied.quota,
-    result: withUnmatched(
+    result: finishMirror(
       {
         ...base,
         added: delta.added,
@@ -228,6 +367,7 @@ export const mirrorYoutube = async (
         removed: delta.removed,
         wrote: applied.applied > 0,
       },
+      title,
       unmatched
     ),
   };
