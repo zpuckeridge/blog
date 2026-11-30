@@ -26,6 +26,7 @@ import {
 } from "@/lib/playlist-sync/kv";
 import {
   buildLibrarySources,
+  cursorAfterPlaylist,
   selectPlaylistBatch,
 } from "@/lib/playlist-sync/library";
 import {
@@ -406,13 +407,51 @@ const syncSource = async (
   return result;
 };
 
+interface BatchProgress {
+  advanceCursor: boolean;
+  invalidSources: string[];
+  nextCursor: string | null;
+  sourceId?: string;
+  startedAt: number;
+}
+
+const progressReport = (
+  startedAt: number,
+  invalidSources: string[],
+  playlists: PlaylistSyncResult[]
+): PlaylistSyncReport => ({
+  finishedAt: Date.now(),
+  invalidSources,
+  lockSkipped: false,
+  playlists,
+  startedAt,
+});
+
+/** Keep a partial batch when the run stops before the last playlist. */
+export const writeSyncProgress = async (
+  kv: PlaylistSyncKv,
+  report: PlaylistSyncReport,
+  cursor: { nextId: string | null } | null
+): Promise<void> => {
+  await kv.put(LAST_RESULT_KEY, JSON.stringify(report));
+  if (cursor) {
+    await persistCursor(kv, cursor.nextId);
+  }
+};
+
+const storeProgress = (
+  sourceId: string | undefined,
+  playlists: readonly PlaylistSyncResult[]
+): boolean => !sourceId || playlists.length > 0;
+
 const syncSources = async (
   bag: SyncBag,
   selected: readonly PlaylistSyncSource[],
   index: number,
   spotify: ServiceAuth,
   youtube: ServiceAuth,
-  playlists: PlaylistSyncResult[]
+  playlists: PlaylistSyncResult[],
+  progress: BatchProgress
 ): Promise<PlaylistSyncResult[]> => {
   const source = selected[index];
   if (!source) {
@@ -421,7 +460,27 @@ const syncSources = async (
 
   await renewLock(bag.kv, bag.lockOwner, Date.now());
   playlists.push(await syncSource(bag, source, spotify, youtube));
-  return syncSources(bag, selected, index + 1, spotify, youtube, playlists);
+  if (storeProgress(progress.sourceId, playlists)) {
+    await writeSyncProgress(
+      bag.kv,
+      progressReport(progress.startedAt, progress.invalidSources, playlists),
+      progress.advanceCursor
+        ? {
+            nextId: cursorAfterPlaylist(selected, index, progress.nextCursor),
+          }
+        : null
+    );
+  }
+
+  return syncSources(
+    bag,
+    selected,
+    index + 1,
+    spotify,
+    youtube,
+    playlists,
+    progress
+  );
 };
 
 const blankReport = (
@@ -595,19 +654,16 @@ const persistCursor = (
   nextId: string | null
 ): Promise<void> => kv.put(CURSOR_KEY, JSON.stringify({ nextId }));
 
-export const syncPlaylists = async (
+const runLockedSync = async (
   kv: PlaylistSyncKv,
   env: PlaylistSyncEnv,
-  now = Date.now(),
-  sourceId?: string
+  now: number,
+  sourceId: string | undefined,
+  lockOwner: string,
+  configured: ReturnType<typeof readPlaylistSyncSources>
 ): Promise<PlaylistSyncReport> => {
-  const configured = readPlaylistSyncSources();
-  const lockOwner = await acquireLock(kv, now);
-  if (!lockOwner) {
-    return blankReport(now, configured.invalid, true);
-  }
-
   let invalidSources = [...configured.invalid];
+  const playlists: PlaylistSyncResult[] = [];
   try {
     const [
       spotify,
@@ -658,21 +714,23 @@ export const syncPlaylists = async (
       quotaDay,
       targets: parseTargets(targetsRaw),
     };
-    const playlists = await syncSources(bag, selected, 0, spotify, youtube, []);
-    if (advanceCursor) {
-      await persistCursor(kv, nextCursor);
-    }
-
-    const report: PlaylistSyncReport = {
-      finishedAt: Date.now(),
+    const progress: BatchProgress = {
+      advanceCursor,
       invalidSources,
-      lockSkipped: false,
-      playlists,
+      nextCursor,
+      sourceId,
       startedAt: now,
     };
-    if (!sourceId || selected.length > 0) {
-      await kv.put(LAST_RESULT_KEY, JSON.stringify(report));
+    await syncSources(bag, selected, 0, spotify, youtube, playlists, progress);
+    const report = progressReport(now, invalidSources, playlists);
+    if (storeProgress(sourceId, playlists)) {
+      await writeSyncProgress(
+        kv,
+        report,
+        advanceCursor ? { nextId: nextCursor } : null
+      );
     }
+
     return report;
   } catch (error) {
     console.error(
@@ -680,6 +738,7 @@ export const syncPlaylists = async (
       error instanceof Error ? error.message : "unknown"
     );
     const report = blankReport(now, invalidSources, false);
+    report.playlists = playlists;
     report.invalidSources = [
       ...invalidSources,
       errorMessage(error, "Playlist sync failed."),
@@ -689,4 +748,50 @@ export const syncPlaylists = async (
   } finally {
     await releaseLock(kv, lockOwner);
   }
+};
+
+export interface PlaylistSyncStart {
+  done: Promise<PlaylistSyncReport>;
+  started: true;
+}
+
+export interface PlaylistSyncBusy {
+  report: PlaylistSyncReport;
+  started: false;
+}
+
+/** Take the lock and start the batch. The caller decides whether to await it. */
+export const beginPlaylistSync = async (
+  kv: PlaylistSyncKv,
+  env: PlaylistSyncEnv,
+  now = Date.now(),
+  sourceId?: string
+): Promise<PlaylistSyncBusy | PlaylistSyncStart> => {
+  const configured = readPlaylistSyncSources();
+  const lockOwner = await acquireLock(kv, now);
+  if (!lockOwner) {
+    return {
+      report: blankReport(now, configured.invalid, true),
+      started: false,
+    };
+  }
+
+  return {
+    done: runLockedSync(kv, env, now, sourceId, lockOwner, configured),
+    started: true,
+  };
+};
+
+export const syncPlaylists = async (
+  kv: PlaylistSyncKv,
+  env: PlaylistSyncEnv,
+  now = Date.now(),
+  sourceId?: string
+): Promise<PlaylistSyncReport> => {
+  const begun = await beginPlaylistSync(kv, env, now, sourceId);
+  if (!begun.started) {
+    return begun.report;
+  }
+
+  return begun.done;
 };

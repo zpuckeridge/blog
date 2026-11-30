@@ -173,3 +173,10 @@ export const selectPlaylistBatch = (
 
   return { batch, nextCursor: sources[nextIndex]?.id ?? null };
 };
+
+/** Source id the following playlist should start at, after this one finishes. */
+export const cursorAfterPlaylist = (
+  sources: readonly { id: string }[],
+  index: number,
+  batchNextCursor: string | null
+): string | null => sources[index + 1]?.id ?? batchNextCursor;

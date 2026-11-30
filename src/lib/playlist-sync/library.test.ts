@@ -5,6 +5,7 @@ import type { AppleLibraryPlaylist } from "@/lib/playlist-sync/apple-playlist";
 import { CURSOR_KEY, LIBRARY_KEY, TARGETS_KEY } from "@/lib/playlist-sync/kv";
 import {
   buildLibrarySources,
+  cursorAfterPlaylist,
   PLAYLIST_SLUG_HEX_LENGTH,
   playlistSlugFromAppleId,
   selectPlaylistBatch,
@@ -119,6 +120,13 @@ describe("playlist cursor", () => {
     assert.equal(tiny.nextCursor, "a");
     assert.deepEqual(selectPlaylistBatch([], "a", 5).batch, []);
   });
+
+  it("moves the cursor to the next playlist, then to the batch cursor", () => {
+    const ids = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    assert.equal(cursorAfterPlaylist(ids, 0, "a"), "b");
+    assert.equal(cursorAfterPlaylist(ids, 1, "a"), "c");
+    assert.equal(cursorAfterPlaylist(ids, 2, "a"), "a");
+  });
 });
 
 describe("playlist sync status", () => {
@@ -162,5 +170,40 @@ describe("playlist sync status", () => {
         youtubePlaylistId: "yt-2",
       },
     ]);
+  });
+
+  it("returns stored YouTube playlist ids without shortening them", async () => {
+    const fullId = `PL${"a".repeat(32)}`;
+    const legacyId = "PLY3D_fbwbF0U";
+    assert.equal(fullId.length, 34);
+    assert.equal(legacyId.length, 13);
+    const kv = memoryKv();
+    await kv.put(
+      LIBRARY_KEY,
+      JSON.stringify({
+        found: 2,
+        playlists: [
+          { applePlaylistId: "p.full", id: "full", name: "Full" },
+          { applePlaylistId: "p.legacy", id: "legacy", name: "Legacy" },
+        ],
+      })
+    );
+    await kv.put(
+      TARGETS_KEY,
+      JSON.stringify({
+        full: { youtubePlaylistId: fullId },
+        legacy: { youtubePlaylistId: legacyId },
+      })
+    );
+
+    const status = await buildPlaylistSyncStatus(kv, {});
+    const sources = status.sources as {
+      id: string;
+      youtubePlaylistId: string | null;
+    }[];
+    const full = sources.find((row) => row.id === "full");
+    const legacy = sources.find((row) => row.id === "legacy");
+    assert.equal(full?.youtubePlaylistId, fullId);
+    assert.equal(legacy?.youtubePlaylistId, legacyId);
   });
 });

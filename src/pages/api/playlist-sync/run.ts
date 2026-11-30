@@ -1,14 +1,15 @@
 import type { APIRoute } from "astro";
 
+import { waitUntilFromLocals } from "@/lib/html-cache";
 import {
   adminJson,
   requirePlaylistAdmin,
 } from "@/lib/playlist-sync/admin-http";
 import { asRecord, asString, parseJson } from "@/lib/playlist-sync/http";
-import { syncPlaylists } from "@/lib/playlist-sync/sync";
+import { beginPlaylistSync } from "@/lib/playlist-sync/sync";
 import { workersEnv } from "@/lib/workers-env";
 
-export const POST: APIRoute = async ({ request }) => {
+export const POST: APIRoute = async ({ locals, request }) => {
   const denied = await requirePlaylistAdmin(request);
   if (denied) {
     return denied;
@@ -30,10 +31,22 @@ export const POST: APIRoute = async ({ request }) => {
     sourceId = asString(body.sourceId) ?? undefined;
   }
 
-  const report = await syncPlaylists(kv, workersEnv, Date.now(), sourceId);
-  if (report.lockSkipped) {
-    return adminJson({ error: "A sync is already running.", report }, 409);
+  const begun = await beginPlaylistSync(kv, workersEnv, Date.now(), sourceId);
+  if (!begun.started) {
+    return adminJson(
+      { error: "A sync is already running.", started: false },
+      409
+    );
   }
 
-  return adminJson(report);
+  // The batch keeps running after this response. Without waitUntil, finish
+  // first so the lock is released in this request.
+  const waitUntil = waitUntilFromLocals(locals);
+  if (waitUntil) {
+    waitUntil(begun.done);
+  } else {
+    await begun.done;
+  }
+
+  return adminJson({ started: true }, 202);
 };
