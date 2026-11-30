@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "node:test";
 import {
   fetchApplePlaylistTracks,
   listAppleLibraryPlaylists,
+  parseAppleLibraryPlaylistPage,
   sourceTrackFromAppleSong,
 } from "@/lib/playlist-sync/apple-playlist";
 import { YOUTUBE_SEARCH_DAILY_LIMIT } from "@/lib/playlist-sync/limits";
@@ -147,15 +148,58 @@ describe("Apple playlist parsing", () => {
 
     const listed = await listAppleLibraryPlaylists("dev-token", "user-token");
     assert.deepEqual(listed, [
-      { applePlaylistId: "p.one", canEdit: true, name: "Late night" },
+      {
+        applePlaylistId: "p.one",
+        canEdit: true,
+        globalId: null,
+        kind: null,
+        name: "Late night",
+      },
       {
         applePlaylistId: "p.editorial",
         canEdit: false,
+        globalId: null,
+        kind: null,
         name: "New Music Daily",
       },
     ]);
     assert.match(urls[0] ?? "", /\/v1\/me\/library\/playlists\?limit=100$/u);
     assert.match(urls[1] ?? "", /offset=100/u);
+  });
+
+  it("keeps a playlist kind and global id", () => {
+    const page = parseAppleLibraryPlaylistPage({
+      data: [
+        {
+          attributes: {
+            canEdit: false,
+            name: "Favourite Songs",
+            playParams: {
+              globalId: "pl.favourite-songs",
+              id: "p.fav",
+              kind: "playlist",
+            },
+          },
+          id: "p.fav",
+          type: "library-playlists",
+        },
+        {
+          attributes: {
+            canEdit: false,
+            kind: "favorite-songs",
+            name: "Loved",
+            playParams: { kind: "playlist" },
+          },
+          id: "p.loved",
+          type: "library-playlists",
+        },
+      ],
+    });
+
+    assert.equal(page.playlists[0]?.kind, "playlist");
+    assert.equal(page.playlists[0]?.globalId, "pl.favourite-songs");
+    assert.equal(page.playlists[1]?.kind, "favorite-songs");
+    assert.equal(page.playlists[1]?.globalId, null);
   });
 
   it("reads past the old 2,000 track cap", async () => {
