@@ -93,7 +93,8 @@ export const spotifyFuzzyQuery = (title: string, artist: string): string =>
 
 export const searchSpotifyTracks = async (
   accessToken: string,
-  query: string
+  query: string,
+  options?: SpotifyWriteOptions
 ): Promise<MatchCandidate[]> => {
   const url = new URL(`${SPOTIFY_API}/search`);
   url.searchParams.set("limit", String(SPOTIFY_SEARCH_LIMIT));
@@ -101,7 +102,7 @@ export const searchSpotifyTracks = async (
   url.searchParams.set("q", query);
   url.searchParams.set("type", "track");
   const body = await expectOk(
-    await spotifyRead(url.toString(), accessToken),
+    await spotifyReadRetry(url.toString(), accessToken, options),
     "Spotify"
   );
   const items = asRecord(asRecord(body)?.tracks)?.items;
@@ -161,7 +162,8 @@ const readSpotifyPages = async (
   accessToken: string,
   url: string | null,
   ids: string[],
-  pages: number
+  pages: number,
+  options?: SpotifyWriteOptions
 ): Promise<string[]> => {
   if (!url) {
     return ids;
@@ -171,26 +173,27 @@ const readSpotifyPages = async (
     throw playlistReadLimitError();
   }
 
-  const response = await spotifyRead(url, accessToken);
+  const response = await spotifyReadRetry(url, accessToken, options);
   const page = playlistItemIds(await expectOk(response, "Spotify"));
   ids.push(...page.ids);
   if (page.next && pages + 1 >= SPOTIFY_PLAYLIST_MAX_PAGES) {
     throw playlistReadLimitError();
   }
 
-  return readSpotifyPages(accessToken, page.next, ids, pages + 1);
+  return readSpotifyPages(accessToken, page.next, ids, pages + 1, options);
 };
 
 export const readSpotifyTrackIds = (
   accessToken: string,
-  playlistId: string
+  playlistId: string,
+  options?: SpotifyWriteOptions
 ): Promise<string[]> => {
   const first = new URL(
     `${SPOTIFY_API}/playlists/${encodeURIComponent(playlistId)}/items`
   );
   first.searchParams.set("limit", "50");
   first.searchParams.set("market", STOREFRONT_MARKET);
-  return readSpotifyPages(accessToken, first.toString(), [], 0);
+  return readSpotifyPages(accessToken, first.toString(), [], 0, options);
 };
 
 const defaultClock = (): number => Date.now();
@@ -236,7 +239,7 @@ interface SpotifyRequest {
   body?: unknown;
   clock: () => number;
   deadlineMs?: number;
-  method: "POST" | "PUT";
+  method: "GET" | "POST" | "PUT";
   pause: (ms: number) => Promise<void>;
   token: string;
   url: string;
@@ -264,16 +267,19 @@ const pauseForRetry = async (
   await request.pause(delay);
 };
 
-const spotifyWriteRetry = async (
+const sendSpotify = (request: SpotifyRequest): Promise<Response> => {
+  if (request.method === "GET") {
+    return spotifyRead(request.url, request.token);
+  }
+
+  return spotifyWrite(request.url, request.token, request.method, request.body);
+};
+
+const spotifyRetry = async (
   request: SpotifyRequest,
   attempt = 0
 ): Promise<Response> => {
-  const response = await spotifyWrite(
-    request.url,
-    request.token,
-    request.method,
-    request.body
-  );
+  const response = await sendSpotify(request);
   if (
     !retryableStatus(response.status) ||
     attempt >= SPOTIFY_WRITE_ATTEMPTS - 1
@@ -282,7 +288,23 @@ const spotifyWriteRetry = async (
   }
 
   await pauseForRetry(response, attempt, request);
-  return spotifyWriteRetry(request, attempt + 1);
+  return spotifyRetry(request, attempt + 1);
+};
+
+const spotifyReadRetry = (
+  url: string,
+  accessToken: string,
+  options?: SpotifyWriteOptions
+): Promise<Response> => {
+  const settings = writeOptions(options);
+  return spotifyRetry({
+    clock: settings.clock,
+    deadlineMs: settings.deadlineMs,
+    method: "GET",
+    pause: settings.pause,
+    token: accessToken,
+    url,
+  });
 };
 
 const writeOptions = (
@@ -303,7 +325,7 @@ export const createSpotifyPlaylist = async (
 ): Promise<string> => {
   const settings = writeOptions(options);
   const body = await expectOk(
-    await spotifyWriteRetry({
+    await spotifyRetry({
       body: {
         description: MIRROR_DESCRIPTION,
         name,
@@ -328,14 +350,15 @@ export const createSpotifyPlaylist = async (
 
 export const readSpotifyPlaylistName = async (
   accessToken: string,
-  playlistId: string
+  playlistId: string,
+  options?: SpotifyWriteOptions
 ): Promise<string | null> => {
   const url = new URL(
     `${SPOTIFY_API}/playlists/${encodeURIComponent(playlistId)}`
   );
   url.searchParams.set("fields", "name");
   const body = await expectOk(
-    await spotifyRead(url.toString(), accessToken),
+    await spotifyReadRetry(url.toString(), accessToken, options),
     "Spotify"
   );
   return asString(asRecord(body)?.name);
@@ -349,7 +372,7 @@ export const renameSpotifyPlaylist = async (
 ): Promise<void> => {
   const settings = writeOptions(options);
   await expectOk(
-    await spotifyWriteRetry({
+    await spotifyRetry({
       body: { name },
       clock: settings.clock,
       deadlineMs: settings.deadlineMs,
@@ -372,7 +395,7 @@ const restoreSpotifyTracks = async (
   }
 
   const chunk = uris.slice(index, index + SPOTIFY_WRITE_CHUNK);
-  const response = await spotifyWriteRetry({
+  const response = await spotifyRetry({
     ...request,
     body: { uris: chunk },
     method: index === 0 ? "PUT" : "POST",
@@ -399,7 +422,7 @@ const writeSpotifyChunks = async (
   }
 
   const chunk = uris.slice(index, index + SPOTIFY_WRITE_CHUNK);
-  const response = await spotifyWriteRetry({
+  const response = await spotifyRetry({
     ...request,
     body: { uris: chunk },
     method: index === 0 ? "PUT" : "POST",

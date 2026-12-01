@@ -23,8 +23,39 @@ interface CatalogDetails {
   title: string | null;
 }
 
-const resolveAppleNext = (next: string): string =>
-  next.startsWith("http") ? next : `https://api.music.apple.com${next}`;
+const APPLE_API_HOST = "api.music.apple.com";
+const APPLE_API_ORIGIN = `https://${APPLE_API_HOST}`;
+
+/**
+ * A next link is fetched with the developer token and Music User Token.
+ * Only Apple's API host, or a single-slash path on that host, is allowed.
+ */
+const appleRelativePath = (value: string): boolean =>
+  value.startsWith("/") &&
+  !value.startsWith("//") &&
+  !value.includes("@") &&
+  !value.includes("\\");
+
+const appleAbsoluteUrl = (value: string): string | null => {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && url.host === APPLE_API_HOST) {
+      return url.href;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+};
+
+const resolveAppleNext = (next: string): string | null =>
+  appleRelativePath(next)
+    ? `${APPLE_API_ORIGIN}${next}`
+    : appleAbsoluteUrl(next);
+
+const appleUnauthorised = (status: number): boolean =>
+  status === 401 || status === 403;
 
 const libraryPlaylist = (playlistId: string): boolean =>
   !playlistId.startsWith("pl.");
@@ -36,6 +67,18 @@ const playlistTracksUrl = (playlistId: string): string => {
   }
 
   return `https://api.music.apple.com/v1/catalog/${APPLE_MUSIC_STOREFRONT}/playlists/${id}/tracks?limit=${APPLE_PLAYLIST_PAGE_SIZE}`;
+};
+
+/** An invalid resume link is not a page, so paging stops instead of fetching it. */
+const playlistPageUrl = (
+  playlistId: string,
+  resumeUrl: string | null | undefined
+): string | null => {
+  if (!resumeUrl) {
+    return playlistTracksUrl(playlistId);
+  }
+
+  return resolveAppleNext(resumeUrl);
 };
 
 const positiveDuration = (value: unknown): number | null => {
@@ -267,11 +310,174 @@ interface ApplePageRead {
 interface TrackPageState {
   continueRun?: () => Promise<boolean>;
   headers: Record<string, string>;
+  /** When the tracks relationship is empty, try the playlist include once. */
+  includeFallback: boolean;
   maxPages: number;
   pages: number;
+  playlistId: string | null;
   tracks: SourceTrack[];
   url: string | null;
 }
+
+interface SongRef {
+  id: string;
+  type: string;
+}
+
+interface HydratedSongs {
+  rejected: boolean;
+  tracks: SourceTrack[];
+}
+
+const rejectedRead = (tracks: SourceTrack[]): ApplePageRead => ({
+  complete: false,
+  next: null,
+  rejected: true,
+  tracks,
+  truncated: false,
+});
+
+const songLookupPath = (type: string): string => {
+  if (type === "songs") {
+    return `catalog/${APPLE_MUSIC_STOREFRONT}/songs`;
+  }
+
+  if (type === "music-videos") {
+    return `catalog/${APPLE_MUSIC_STOREFRONT}/music-videos`;
+  }
+
+  if (type === "library-music-videos") {
+    return "me/library/music-videos";
+  }
+
+  return "me/library/songs";
+};
+
+const unparsedSongRefs = (
+  body: unknown,
+  parsedIds: ReadonlySet<string>
+): SongRef[] => {
+  const data = asRecord(body)?.data;
+  const refs: SongRef[] = [];
+  if (!Array.isArray(data)) {
+    return refs;
+  }
+
+  for (const value of data) {
+    const song = asRecord(value);
+    const id = asString(song?.id);
+    if (!id || parsedIds.has(id)) {
+      continue;
+    }
+
+    refs.push({ id, type: asString(song?.type) ?? "library-songs" });
+  }
+
+  return refs;
+};
+
+const fetchSongBatch = async (
+  headers: Record<string, string>,
+  path: string,
+  ids: readonly string[],
+  index: number,
+  tracks: SourceTrack[]
+): Promise<HydratedSongs> => {
+  if (index >= ids.length) {
+    return { rejected: false, tracks };
+  }
+
+  const batch = ids.slice(index, index + CATALOG_ID_BATCH);
+  const url = `https://api.music.apple.com/v1/${path}?ids=${batch
+    .map((id) => encodeURIComponent(id))
+    .join(",")}`;
+  const response = await fetch(url, { headers });
+  if (appleUnauthorised(response.status)) {
+    return { rejected: true, tracks: [] };
+  }
+
+  if (!response.ok) {
+    throw serviceStatusError("Apple Music", response.status);
+  }
+
+  const page = parseApplePlaylistPage(await readResponseJson(response));
+  return fetchSongBatch(headers, path, ids, index + batch.length, [
+    ...tracks,
+    ...page.tracks,
+  ]);
+};
+
+/** Playlist pages sometimes list a song id without name or artist. */
+const hydrateUnparsed = async (
+  headers: Record<string, string>,
+  body: unknown,
+  parsed: readonly SourceTrack[]
+): Promise<HydratedSongs> => {
+  const parsedIds = new Set(parsed.map((track) => track.appleId));
+  const refs = unparsedSongRefs(body, parsedIds);
+  if (refs.length === 0) {
+    return { rejected: false, tracks: [] };
+  }
+
+  const byPath = new Map<string, string[]>();
+  for (const ref of refs) {
+    const path = songLookupPath(ref.type);
+    const list = byPath.get(path) ?? [];
+    list.push(ref.id);
+    byPath.set(path, list);
+  }
+
+  const found = await Promise.all(
+    [...byPath.entries()].map(([path, ids]) =>
+      fetchSongBatch(headers, path, ids, 0, [])
+    )
+  );
+  if (found.some((batch) => batch.rejected)) {
+    return { rejected: true, tracks: [] };
+  }
+
+  return {
+    rejected: false,
+    tracks: found.flatMap((batch) => batch.tracks),
+  };
+};
+
+const fetchIncludedTracks = async (
+  headers: Record<string, string>,
+  playlistId: string
+): Promise<HydratedSongs & { next: string | null }> => {
+  const url = `https://api.music.apple.com/v1/me/library/playlists/${encodeURIComponent(playlistId)}?include=tracks`;
+  const response = await fetch(url, { headers });
+  if (appleUnauthorised(response.status)) {
+    return { next: null, rejected: true, tracks: [] };
+  }
+
+  if (!response.ok) {
+    throw serviceStatusError("Apple Music", response.status);
+  }
+
+  const payload = await readResponseJson(response);
+  const data = asRecord(payload)?.data;
+  const playlist = asRecord(Array.isArray(data) ? data[0] : null);
+  const relationship = asRecord(asRecord(playlist?.relationships)?.tracks);
+  if (!relationship) {
+    return { next: null, rejected: false, tracks: [] };
+  }
+
+  const synthetic = { data: relationship.data, next: relationship.next };
+  const page = parseApplePlaylistPage(synthetic);
+  const hydrated = await hydrateUnparsed(headers, synthetic, page.tracks);
+  if (hydrated.rejected) {
+    return { next: null, rejected: true, tracks: [] };
+  }
+
+  const tracks = [...page.tracks, ...hydrated.tracks];
+  if (tracks.length === 0) {
+    return { next: null, rejected: false, tracks: [] };
+  }
+
+  return { next: page.next, rejected: false, tracks };
+};
 
 const readApplePages = async (
   state: TrackPageState
@@ -307,26 +513,50 @@ const readApplePages = async (
   }
 
   const response = await fetch(state.url, { headers: state.headers });
-  if (response.status === 401 || response.status === 403) {
-    return {
-      complete: false,
-      next: null,
-      rejected: true,
-      tracks: state.tracks,
-      truncated: false,
-    };
+  if (appleUnauthorised(response.status)) {
+    return rejectedRead(state.tracks);
   }
 
   if (!response.ok) {
     throw serviceStatusError("Apple Music", response.status);
   }
 
-  const page = parseApplePlaylistPage(await readResponseJson(response));
-  state.tracks.push(...page.tracks);
+  const payload = await readResponseJson(response);
+  const page = parseApplePlaylistPage(payload);
+  const hydrated = await hydrateUnparsed(state.headers, payload, page.tracks);
+  if (hydrated.rejected) {
+    return rejectedRead(state.tracks);
+  }
+
+  state.tracks.push(...page.tracks, ...hydrated.tracks);
+  let next = page.next ? resolveAppleNext(page.next) : null;
+  if (
+    state.includeFallback &&
+    state.pages === 0 &&
+    state.tracks.length === 0 &&
+    !next &&
+    state.playlistId
+  ) {
+    const included = await fetchIncludedTracks(state.headers, state.playlistId);
+    if (included.rejected) {
+      return rejectedRead(state.tracks);
+    }
+
+    if (included.tracks.length > 0) {
+      state.tracks.push(...included.tracks);
+      next = included.next ? resolveAppleNext(included.next) : null;
+    }
+  }
+
+  if (next === state.url) {
+    next = null;
+  }
+
   return readApplePages({
     ...state,
+    includeFallback: false,
     pages: state.pages + 1,
-    url: page.next ? resolveAppleNext(page.next) : null,
+    url: next,
   });
 };
 
@@ -412,7 +642,7 @@ const readLibraryPages = async (
   }
 
   const response = await fetch(url, { headers });
-  if (response.status === 401 || response.status === 403) {
+  if (appleUnauthorised(response.status)) {
     return { playlists, rejected: true };
   }
 
@@ -550,9 +780,6 @@ export const fetchApplePlaylistTracks = async (
   }
 
   const tracks = [...(options?.tracks ?? [])];
-  const resume = options?.resumeUrl
-    ? resolveAppleNext(options.resumeUrl)
-    : null;
   const read = options?.catalogPending
     ? {
         complete: true,
@@ -564,10 +791,12 @@ export const fetchApplePlaylistTracks = async (
     : await readApplePages({
         continueRun: options?.continueRun,
         headers,
+        includeFallback: library && !options?.resumeUrl,
         maxPages: options?.maxPages ?? APPLE_TRACK_MAX_PAGES,
         pages: 0,
+        playlistId: library ? playlistId : null,
         tracks,
-        url: resume ?? playlistTracksUrl(playlistId),
+        url: playlistPageUrl(playlistId, options?.resumeUrl),
       });
   if (read.rejected) {
     return null;

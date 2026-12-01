@@ -17,10 +17,7 @@ describe("html cache policy", () => {
     assert.equal(CDN_CACHE_CONTROL, "no-store");
     assert.equal(HTML_CACHE_CONTROL, "no-store");
     assert.equal(HTML_CACHE_CONTROL.includes("s-maxage"), false);
-    assert.equal(
-      WORKER_HTML_CACHE_CONTROL.includes("s-maxage=3600"),
-      true
-    );
+    assert.equal(WORKER_HTML_CACHE_CONTROL.includes("s-maxage=3600"), true);
     assert.equal(
       WORKER_HTML_CACHE_CONTROL.includes("stale-while-revalidate"),
       false

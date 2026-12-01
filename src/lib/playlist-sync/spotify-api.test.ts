@@ -3,6 +3,7 @@ import { afterEach, describe, it } from "node:test";
 
 import { isSyncBudgetError } from "@/lib/playlist-sync/budget";
 import {
+  readSpotifyTrackIds,
   searchSpotifyTracks,
   spotifyFuzzyQuery,
   spotifyIsrcQuery,
@@ -144,6 +145,28 @@ describe("Spotify writes", () => {
       startIndex: 100,
     });
     assert.deepEqual(writes, [{ count: 50, method: "POST" }]);
+  });
+
+  it("retries a 503 while reading playlist items", async () => {
+    let calls = 0;
+    globalThis.fetch = () => {
+      calls += 1;
+      if (calls === 1) {
+        return Promise.resolve(new Response("unavailable", { status: 503 }));
+      }
+
+      return Promise.resolve(
+        Response.json({
+          items: [{ item: { id: "track-1", type: "track" } }],
+        })
+      );
+    };
+
+    const ids = await readSpotifyTrackIds("token", "playlist", {
+      pause: () => Promise.resolve(),
+    });
+    assert.deepEqual(ids, ["track-1"]);
+    assert.equal(calls, 2);
   });
 
   it("gives up after a few 502 responses", async () => {

@@ -3,9 +3,11 @@ import {
   asRecord,
   asString,
   isYoutubeQuotaError,
+  isYoutubeVideoNotFoundError,
   readResponseJson,
   serviceStatusError,
   youtubeQuotaError,
+  youtubeVideoNotFoundError,
 } from "@/lib/playlist-sync/http";
 import {
   YOUTUBE_SEARCH_RESULTS,
@@ -53,17 +55,17 @@ const decodeXml = (value: string): string =>
     return XML_ENTITY_TEXT[name] ?? entity;
   });
 
-const quotaExceeded = (body: unknown): boolean => {
+const errorReason = (body: unknown, reason: string): boolean => {
   const errors = asRecord(asRecord(body)?.error)?.errors;
   if (!Array.isArray(errors)) {
     return false;
   }
 
-  return errors.some((entry) => {
-    const reason = asString(asRecord(entry)?.reason);
-    return reason === "quotaExceeded" || reason === "dailyLimitExceeded";
-  });
+  return errors.some((entry) => asString(asRecord(entry)?.reason) === reason);
 };
+
+const quotaExceeded = (body: unknown): boolean =>
+  errorReason(body, "quotaExceeded") || errorReason(body, "dailyLimitExceeded");
 
 const youtubeHeaders = (accessToken: string): HeadersInit => ({
   Authorization: `Bearer ${accessToken}`,
@@ -77,6 +79,10 @@ const readYoutubeResponse = async (response: Response): Promise<unknown> => {
     quotaExceeded(payload)
   ) {
     throw youtubeQuotaError();
+  }
+
+  if (response.status === 404 && errorReason(payload, "videoNotFound")) {
+    throw youtubeVideoNotFoundError();
   }
 
   if (!response.ok) {
@@ -365,10 +371,31 @@ const applyOperation = (
   });
 };
 
+/**
+ * Later inserts were planned as if this video occupied `position`.
+ * Skipping it pulls those positions forward by one.
+ */
+const shiftLaterPositions = (
+  operations: YoutubeOperation[],
+  start: number,
+  position: number
+): void => {
+  for (let index = start; index < operations.length; index += 1) {
+    const operation = operations[index];
+    if (!operation || operation.kind === "delete") {
+      continue;
+    }
+
+    if (operation.position > position) {
+      operation.position -= 1;
+    }
+  }
+};
+
 const applyYoutubeAt = async (
   accessToken: string,
   playlistId: string,
-  operations: readonly YoutubeOperation[],
+  operations: YoutubeOperation[],
   index: number,
   quota: YoutubeQuotaState,
   day: string,
@@ -398,6 +425,19 @@ const applyYoutubeAt = async (
       };
     }
 
+    if (isYoutubeVideoNotFoundError(error) && operation.kind === "insert") {
+      shiftLaterPositions(operations, index + 1, operation.position);
+      return applyYoutubeAt(
+        accessToken,
+        playlistId,
+        operations,
+        index + 1,
+        next.quota,
+        day,
+        applied
+      );
+    }
+
     throw error;
   }
 
@@ -419,4 +459,12 @@ export const applyYoutubeOperations = (
   quota: YoutubeQuotaState,
   day: string
 ): Promise<{ applied: number; partial: boolean; quota: YoutubeQuotaState }> =>
-  applyYoutubeAt(accessToken, playlistId, operations, 0, quota, day, 0);
+  applyYoutubeAt(
+    accessToken,
+    playlistId,
+    operations.map((operation) => ({ ...operation })),
+    0,
+    quota,
+    day,
+    0
+  );

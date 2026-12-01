@@ -17,7 +17,10 @@ import {
   playlistSyncMode,
   readPlaylistSyncSources,
 } from "@/lib/playlist-sync/config";
-import { isYoutubeQuotaError } from "@/lib/playlist-sync/http";
+import {
+  isRetryableServiceError,
+  isYoutubeQuotaError,
+} from "@/lib/playlist-sync/http";
 import {
   CURSOR_KEY,
   LAST_RESULT_KEY,
@@ -67,6 +70,7 @@ import {
   spotifyFuzzyQuery,
   spotifyIsrcQuery,
 } from "@/lib/playlist-sync/spotify-api";
+import type { SpotifyWriteOptions } from "@/lib/playlist-sync/spotify-api";
 import {
   authoriseSpotify,
   authoriseYoutube,
@@ -219,17 +223,25 @@ const persistQuota = (bag: SyncBag): Promise<void> =>
 const searchSpotify = (
   token: string,
   track: SourceTrack,
-  mode: "fuzzy" | "isrc"
+  mode: "fuzzy" | "isrc",
+  options: SpotifyWriteOptions
 ): Promise<MatchSearchResult> => {
   if (mode === "isrc" && track.isrc) {
-    return searchSpotifyTracks(token, spotifyIsrcQuery(track.isrc));
+    return searchSpotifyTracks(token, spotifyIsrcQuery(track.isrc), options);
   }
 
   return searchSpotifyTracks(
     token,
-    spotifyFuzzyQuery(track.title, track.artist)
+    spotifyFuzzyQuery(track.title, track.artist),
+    options
   );
 };
+
+const spotifyCallOptions = (bag: SyncBag): SpotifyWriteOptions => ({
+  clock: bag.clock,
+  deadlineMs: bag.deadlineMs,
+  pause: bag.pause,
+});
 
 const searchYoutube = async (
   bag: SyncBag,
@@ -289,7 +301,7 @@ const matchSpotifyTrack = async (
     "spotify",
     track,
     bag.now,
-    (mode) => searchSpotify(token, track, mode)
+    (mode) => searchSpotify(token, track, mode, spotifyCallOptions(bag))
   );
   if (resolved.id) {
     lists.spotifyIds.push(resolved.id);
@@ -463,7 +475,7 @@ const readAppleWork = async (
 
     return {
       error: errorMessage(error, "Apple Music could not be read."),
-      resume: work.tracks.length > 0,
+      resume: work.tracks.length > 0 || isRetryableServiceError(error),
     };
   }
 };
@@ -500,8 +512,31 @@ const matchNextTrack = async (
 
   const spotifyBefore = lists.spotifyUnmatched.length;
   const youtubeBefore = lists.youtubeUnmatched.length;
-  await matchSpotifyTrack(bag, track, spotify, lists);
-  await matchYoutubeTrack(bag, track, youtube, lists);
+  try {
+    await matchSpotifyTrack(bag, track, spotify, lists);
+  } catch (error) {
+    if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+      throw error;
+    }
+
+    lists.spotifyUnmatched.push(
+      unmatchedFrom(track, errorMessage(error, NO_SPOTIFY))
+    );
+  }
+
+  if (!work.youtubeDone) {
+    try {
+      await matchYoutubeTrack(bag, track, youtube, lists);
+    } catch (error) {
+      if (isSyncBudgetError(error) || isSyncLockLostError(error)) {
+        throw error;
+      }
+
+      lists.youtubeUnmatched.push(
+        unmatchedFrom(track, errorMessage(error, NO_YOUTUBE))
+      );
+    }
+  }
   work.spotifyUnmatchedCount = countUnmatched(
     spotifyBefore,
     lists.spotifyUnmatched,
@@ -665,6 +700,13 @@ interface PlaylistOutcome {
   result: PlaylistSyncResult;
 }
 
+/** A service error left no Spotify ids. Search again next run instead of skipping. */
+const spotifyMatchShouldRetry = (work: PlaylistWork): boolean =>
+  !work.spotifyDone &&
+  work.tracks.length > 0 &&
+  work.spotifyIds.length === 0 &&
+  work.spotifyUnmatched.some((item) => item.reason !== NO_SPOTIFY);
+
 const syncSource = async (
   bag: SyncBag,
   source: PlaylistSyncSource,
@@ -736,17 +778,30 @@ const syncSource = async (
     let spotifyResult = spotifyView();
     if (!work.spotifyDone) {
       spotifyResult = await writeSpotifyWork(bag, source, work, spotify);
-      if (!work.spotifyDone) {
-        return deferred(spotifyResult, youtubeView());
-      }
     }
 
     let youtubeResult = youtubeView();
     if (!work.youtubeDone) {
       youtubeResult = await writeYoutubeWork(bag, source, work, youtube);
+    }
+
+    if (spotifyMatchShouldRetry(work)) {
+      work.matchedThrough = 0;
+      work.spotifyIds = [];
+      work.spotifyUnmatched = [];
+      work.spotifyUnmatchedCount = 0;
+      // A later pass appends YouTube ids, so an unfinished pass must start empty.
       if (!work.youtubeDone) {
-        return deferred(spotifyResult, youtubeResult);
+        work.youtubeIds = [];
+        work.youtubeUnmatched = [];
+        work.youtubeUnmatchedCount = 0;
       }
+
+      await saveWork(bag, work);
+    }
+
+    if (!work.spotifyDone || !work.youtubeDone) {
+      return deferred(spotifyResult, youtubeResult);
     }
 
     await bag.kv.delete(workKey(source.id));

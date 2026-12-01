@@ -110,7 +110,7 @@ const alignSpotifyTitle = async (
     return unchangedTitle();
   }
 
-  const current = await readSpotifyPlaylistName(accessToken, playlistId);
+  const current = await readSpotifyPlaylistName(accessToken, playlistId, hooks);
   if (!mirrorTitleNeedsRename(name, current)) {
     return unchangedTitle();
   }
@@ -246,7 +246,7 @@ export const mirrorSpotify = async (
     );
   }
 
-  const current = await readSpotifyTrackIds(accessToken, playlistId);
+  const current = await readSpotifyTrackIds(accessToken, playlistId, hooks);
   const delta = multisetDelta(current, desiredIds);
   if (sameTrackOrder(current, desiredIds)) {
     return finishMirror({ ...base, playlistId }, title, unmatched);

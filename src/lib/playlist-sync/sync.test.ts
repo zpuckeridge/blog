@@ -9,11 +9,13 @@ import {
   CURSOR_KEY,
   LAST_RESULT_KEY,
   LOCK_KEY,
+  parsePlaylistWork,
   QUOTA_KEY,
   RUN_REQUEST_KEY,
   SPOTIFY_REFRESH_KEY,
   TARGETS_KEY,
   workKey,
+  YOUTUBE_REFRESH_KEY,
 } from "@/lib/playlist-sync/kv";
 import { playlistSlugFromAppleId } from "@/lib/playlist-sync/library";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
@@ -273,6 +275,233 @@ const appleSigningEnv = async (): Promise<{
   };
 };
 
+const retryTrack = {
+  album: null,
+  appleId: "i.1",
+  artist: "Khruangbin",
+  catalogId: null,
+  durationMs: 180_000,
+  isrc: "USRC17607839",
+  title: "Zionsville",
+};
+
+const unmatchedRetry = (reason: string) => ({
+  appleId: retryTrack.appleId,
+  artist: retryTrack.artist,
+  isrc: retryTrack.isrc,
+  reason,
+  title: retryTrack.title,
+});
+
+const retryWork = (slug: string, youtubeDone: boolean) => ({
+  appleComplete: true,
+  appleNext: null,
+  applePlaylistId: "p.one",
+  appleTruncated: false,
+  catalogPending: false,
+  matchedThrough: 1,
+  sourceId: slug,
+  spotifyDone: false,
+  spotifyIds: [],
+  spotifyUnmatched: [unmatchedRetry("Spotify search failed.")],
+  spotifyUnmatchedCount: 1,
+  spotifyWritten: 0,
+  tracks: [retryTrack],
+  updatedAt: 1,
+  youtubeDone,
+  youtubeIds: ["vid-1"],
+  youtubeUnmatched: [unmatchedRetry("YouTube search failed.")],
+  youtubeUnmatchedCount: 1,
+});
+
+/** Under the deadline for the batch check, then out of time before writes. */
+const stalledClock = (): (() => number) => {
+  let ticks = 0;
+  return () => {
+    ticks += 1;
+    return ticks <= 2 ? 1000 : 10_000;
+  };
+};
+
+const json = (body: unknown): Promise<Response> =>
+  Promise.resolve(Response.json(body));
+
+const libraryListing = (): Promise<Response> =>
+  json({
+    data: [
+      {
+        attributes: { canEdit: true, name: "Late night" },
+        id: "p.one",
+        type: "library-playlists",
+      },
+    ],
+  });
+
+const spotifyHit = (): Promise<Response> =>
+  json({
+    tracks: {
+      items: [
+        {
+          artists: [{ name: "Khruangbin" }],
+          duration_ms: 180_000,
+          external_ids: { isrc: "USRC17607839" },
+          id: "sp-track",
+          name: "Zionsville",
+          type: "track",
+        },
+      ],
+    },
+  });
+
+interface StubRoute {
+  method?: string;
+  part: string;
+  respond: () => Promise<Response>;
+}
+
+const tokenUrl = (url: string): boolean =>
+  url.includes("accounts.spotify.com") || url.includes("oauth2.googleapis.com");
+
+const stubResponse = (
+  url: string,
+  method: string,
+  routes: readonly StubRoute[]
+): Promise<Response> | null => {
+  if (tokenUrl(url)) {
+    return json({ access_token: "access" });
+  }
+
+  const route = routes.find(
+    (item) =>
+      url.includes(item.part) &&
+      (item.method === undefined || item.method === method)
+  );
+  return route ? route.respond() : null;
+};
+
+const LIBRARY_ROUTES: readonly StubRoute[] = [
+  { part: "api.music.apple.com", respond: libraryListing },
+];
+
+const SPOTIFY_ROUTES: readonly StubRoute[] = [
+  ...LIBRARY_ROUTES,
+  { part: "api.spotify.com/v1/search", respond: spotifyHit },
+  {
+    method: "POST",
+    part: "/me/playlists",
+    respond: () => json({ id: "sp-new" }),
+  },
+  {
+    method: "GET",
+    part: "/items",
+    respond: () => json({ items: [] }),
+  },
+  {
+    method: "POST",
+    part: "/items",
+    respond: () => json({ snapshot_id: "snap" }),
+  },
+];
+
+const MIRROR_ROUTES: readonly StubRoute[] = [
+  ...SPOTIFY_ROUTES,
+  {
+    part: "youtube/v3/search",
+    respond: () => json({ items: [{ id: { videoId: "vid-new" } }] }),
+  },
+  {
+    part: "youtube/v3/videos",
+    respond: () =>
+      json({
+        items: [
+          {
+            contentDetails: { duration: "PT3M" },
+            id: "vid-new",
+            snippet: {
+              channelTitle: "Khruangbin - Topic",
+              title: "Zionsville",
+            },
+          },
+        ],
+      }),
+  },
+  {
+    method: "POST",
+    part: "youtube/v3/playlists",
+    respond: () => json({ id: "yt-new" }),
+  },
+  {
+    method: "GET",
+    part: "playlistItems",
+    respond: () => json({ items: [] }),
+  },
+];
+
+const recordYoutubeInsert = (
+  init: RequestInit | undefined,
+  inserted: string[]
+): void => {
+  const body = JSON.parse(String(init?.body)) as {
+    snippet?: { resourceId?: { videoId?: string } };
+  };
+  const videoId = body.snippet?.resourceId?.videoId;
+  if (videoId) {
+    inserted.push(videoId);
+  }
+};
+
+const mirrorFetch =
+  (inserted: string[]) =>
+  (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    const method = init?.method ?? "GET";
+    if (url.includes("playlistItems") && method === "POST") {
+      recordYoutubeInsert(init, inserted);
+      return json({ id: "item-1" });
+    }
+
+    return stubResponse(url, method, MIRROR_ROUTES) ?? json({});
+  };
+
+const recordingFetch =
+  (urls: string[], routes: readonly StubRoute[]) =>
+  (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = String(input);
+    urls.push(url);
+    return stubResponse(url, init?.method ?? "GET", routes) ?? json({});
+  };
+
+const syncCredentials = (
+  env: Awaited<ReturnType<typeof appleSigningEnv>>
+): Awaited<ReturnType<typeof appleSigningEnv>> & {
+  GOOGLE_CLIENT_ID: string;
+  GOOGLE_CLIENT_SECRET: string;
+  SPOTIFY_CLIENT_ID: string;
+  SPOTIFY_CLIENT_SECRET: string;
+} => ({
+  ...env,
+  GOOGLE_CLIENT_ID: "google-client",
+  GOOGLE_CLIENT_SECRET: "google-secret",
+  SPOTIFY_CLIENT_ID: "client",
+  SPOTIFY_CLIENT_SECRET: "secret",
+});
+
+const seedRetry = async (
+  youtubeDone: boolean
+): Promise<{
+  env: Awaited<ReturnType<typeof appleSigningEnv>>;
+  kv: PlaylistSyncKv;
+  slug: string;
+}> => {
+  const kv = memoryKv();
+  await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+  await kv.put(SPOTIFY_REFRESH_KEY, "refresh-token");
+  await kv.put(YOUTUBE_REFRESH_KEY, "refresh-token");
+  const slug = await playlistSlugFromAppleId("p.one");
+  await kv.put(workKey(slug), JSON.stringify(retryWork(slug, youtubeDone)));
+  return { env: await appleSigningEnv(), kv, slug };
+};
+
 const songPage = (id: string, next: string | null): unknown => ({
   data: [
     {
@@ -522,6 +751,321 @@ describe("large playlists", () => {
     assert.deepEqual(writes, [{ count: 50, method: "POST" }]);
     assert.equal(await kv.get(workKey(slug)), null);
     assert.equal(await kv.get(LOCK_KEY), null);
+  });
+
+  it("writes YouTube when Spotify playlist reads keep failing", async () => {
+    const kv = memoryKv();
+    await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+    await kv.put(SPOTIFY_REFRESH_KEY, "refresh-token");
+    await kv.put(YOUTUBE_REFRESH_KEY, "refresh-token");
+    const slug = await playlistSlugFromAppleId("p.one");
+    await kv.put(
+      TARGETS_KEY,
+      JSON.stringify({ [slug]: { spotifyPlaylistId: "sp-ok" } })
+    );
+    await kv.put(
+      workKey(slug),
+      JSON.stringify({
+        appleComplete: true,
+        appleNext: null,
+        applePlaylistId: "p.one",
+        appleTruncated: false,
+        catalogPending: false,
+        matchedThrough: 1,
+        sourceId: slug,
+        spotifyDone: false,
+        spotifyIds: ["sp-track"],
+        spotifyUnmatched: [],
+        spotifyUnmatchedCount: 0,
+        spotifyWritten: 0,
+        tracks: [track],
+        updatedAt: 1,
+        youtubeDone: false,
+        youtubeIds: ["vid-1"],
+        youtubeUnmatched: [],
+        youtubeUnmatchedCount: 0,
+      })
+    );
+
+    let spotifyReads = 0;
+    let youtubeInserts = 0;
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (
+        url.includes("accounts.spotify.com") ||
+        url.includes("oauth2.googleapis.com")
+      ) {
+        return Promise.resolve(Response.json({ access_token: "access" }));
+      }
+
+      if (url.includes("api.music.apple.com")) {
+        return Promise.resolve(
+          Response.json({
+            data: [
+              {
+                attributes: { canEdit: true, name: "okay" },
+                id: "p.one",
+                type: "library-playlists",
+              },
+            ],
+          })
+        );
+      }
+
+      if (url.includes("/items") && method === "GET") {
+        spotifyReads += 1;
+        return Promise.resolve(new Response("unavailable", { status: 503 }));
+      }
+
+      if (url.includes("youtube/v3/playlists") && method === "POST") {
+        return Promise.resolve(Response.json({ id: "yt-new" }));
+      }
+
+      if (url.includes("playlistItems") && method === "POST") {
+        youtubeInserts += 1;
+        return Promise.resolve(Response.json({ id: "item-1" }));
+      }
+
+      if (url.includes("playlistItems")) {
+        return Promise.resolve(Response.json({ items: [] }));
+      }
+
+      return Promise.resolve(Response.json({}));
+    };
+
+    const env = await appleSigningEnv();
+    const report = await syncPlaylists(
+      kv,
+      {
+        ...env,
+        GOOGLE_CLIENT_ID: "google-client",
+        GOOGLE_CLIENT_SECRET: "google-secret",
+        SPOTIFY_CLIENT_ID: "client",
+        SPOTIFY_CLIENT_SECRET: "secret",
+      },
+      1_700_000_000_000,
+      undefined,
+      { pause: () => Promise.resolve() }
+    );
+    const [playlist] = report.playlists;
+    assert.equal(spotifyReads, 4);
+    assert.equal(youtubeInserts, 1);
+    assert.equal(playlist?.deferred, true);
+    assert.match(playlist?.spotify.error ?? "", /503/u);
+    assert.equal(playlist?.youtube.wrote, true);
+    assert.equal(playlist?.youtube.playlistId, "yt-new");
+    assert.notEqual(await kv.get(workKey(slug)), null);
+    const cursor = await kv.get(CURSOR_KEY);
+    assert.equal(cursor?.includes(slug), true);
+  });
+
+  it("still mirrors Spotify when a YouTube search fails", async () => {
+    const kv = memoryKv();
+    await kv.put(APPLE_MUSIC_USER_TOKEN_KV_KEY, "user-token");
+    await kv.put(SPOTIFY_REFRESH_KEY, "refresh-token");
+    await kv.put(YOUTUBE_REFRESH_KEY, "refresh-token");
+    const slug = await playlistSlugFromAppleId("p.fav");
+    globalThis.fetch = (input, init) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (
+        url.includes("accounts.spotify.com") ||
+        url.includes("oauth2.googleapis.com")
+      ) {
+        return Promise.resolve(Response.json({ access_token: "access" }));
+      }
+
+      if (url.includes("/me/library/playlists") && !url.includes("/tracks")) {
+        return Promise.resolve(
+          Response.json({
+            data: [
+              {
+                attributes: { canEdit: false, name: "Favourite Songs" },
+                id: "p.fav",
+                type: "library-playlists",
+              },
+            ],
+          })
+        );
+      }
+
+      if (url.includes("/tracks")) {
+        return Promise.resolve(
+          Response.json({
+            data: [
+              {
+                attributes: {
+                  artistName: "Khruangbin",
+                  durationInMillis: 180_000,
+                  isrc: "USRC17607839",
+                  name: "Zionsville",
+                },
+                id: "i.library",
+                type: "library-songs",
+              },
+            ],
+          })
+        );
+      }
+
+      if (url.includes("api.spotify.com/v1/search")) {
+        return Promise.resolve(
+          Response.json({
+            tracks: {
+              items: [
+                {
+                  artists: [{ name: "Khruangbin" }],
+                  duration_ms: 180_000,
+                  external_ids: { isrc: "USRC17607839" },
+                  id: "sp-track",
+                  name: "Zionsville",
+                  type: "track",
+                },
+              ],
+            },
+          })
+        );
+      }
+
+      if (url.includes("/me/playlists") && method === "POST") {
+        return Promise.resolve(Response.json({ id: "sp-fav" }));
+      }
+
+      if (url.includes("/items") && method === "GET") {
+        return Promise.resolve(Response.json({ items: [] }));
+      }
+
+      if (url.includes("/items")) {
+        return Promise.resolve(Response.json({ snapshot_id: "snap" }));
+      }
+
+      if (url.includes("youtube/v3/search")) {
+        return Promise.resolve(new Response("unavailable", { status: 500 }));
+      }
+
+      return Promise.resolve(Response.json({ items: [] }));
+    };
+
+    const env = await appleSigningEnv();
+    const report = await syncPlaylists(
+      kv,
+      {
+        ...env,
+        GOOGLE_CLIENT_ID: "google-client",
+        GOOGLE_CLIENT_SECRET: "google-secret",
+        SPOTIFY_CLIENT_ID: "client",
+        SPOTIFY_CLIENT_SECRET: "secret",
+      },
+      1_700_000_000_000,
+      undefined,
+      { pause: () => Promise.resolve() }
+    );
+    const [playlist] = report.playlists;
+    assert.equal(playlist?.name, "Apple Music Favourites");
+    assert.equal(playlist?.spotify.playlistId, "sp-fav");
+    assert.equal(playlist?.spotify.wrote, true);
+    assert.equal(playlist?.deferred, false);
+    const targets = await kv.get(TARGETS_KEY);
+    assert.equal(targets?.includes("sp-fav"), true);
+    assert.equal(targets?.includes(slug), true);
+  });
+
+  it("clears unfinished YouTube ids when Spotify matching must be retried", async () => {
+    const { env, kv, slug } = await seedRetry(false);
+    const credentials = syncCredentials(env);
+    globalThis.fetch = (input) =>
+      stubResponse(String(input), "GET", LIBRARY_ROUTES) ?? json({});
+
+    const stalled = await syncPlaylists(
+      kv,
+      credentials,
+      1_700_000_000_000,
+      undefined,
+      {
+        clock: stalledClock(),
+        deadlineMs: 5000,
+        pause: () => Promise.resolve(),
+      }
+    );
+    assert.equal(stalled.playlists.length, 1);
+    assert.equal(stalled.playlists[0]?.deferred, true);
+    const stored = parsePlaylistWork(await kv.get(workKey(slug)));
+    assert.equal(stored?.matchedThrough, 0);
+    assert.deepEqual(stored?.spotifyIds, []);
+    assert.deepEqual(stored?.spotifyUnmatched, []);
+    assert.equal(stored?.spotifyUnmatchedCount, 0);
+    assert.equal(stored?.youtubeDone, false);
+    assert.deepEqual(stored?.youtubeIds, []);
+    assert.deepEqual(stored?.youtubeUnmatched, []);
+    assert.equal(stored?.youtubeUnmatchedCount, 0);
+
+    const inserted: string[] = [];
+    globalThis.fetch = mirrorFetch(inserted);
+    const resumed = await syncPlaylists(
+      kv,
+      credentials,
+      1_700_000_000_000,
+      undefined,
+      {
+        pause: () => Promise.resolve(),
+      }
+    );
+    assert.equal(resumed.playlists[0]?.deferred, false);
+    assert.equal(resumed.playlists[0]?.spotify.wrote, true);
+    assert.equal(resumed.playlists[0]?.youtube.wrote, true);
+    assert.deepEqual(inserted, ["vid-new"]);
+  });
+
+  it("keeps finished YouTube ids when Spotify matching must be retried", async () => {
+    const { env, kv, slug } = await seedRetry(true);
+    const credentials = syncCredentials(env);
+    globalThis.fetch = (input) =>
+      stubResponse(String(input), "GET", LIBRARY_ROUTES) ?? json({});
+
+    const stalled = await syncPlaylists(
+      kv,
+      credentials,
+      1_700_000_000_000,
+      undefined,
+      {
+        clock: stalledClock(),
+        deadlineMs: 5000,
+        pause: () => Promise.resolve(),
+      }
+    );
+    assert.equal(stalled.playlists.length, 1);
+    const stored = parsePlaylistWork(await kv.get(workKey(slug)));
+    assert.equal(stored?.matchedThrough, 0);
+    assert.deepEqual(stored?.spotifyIds, []);
+    assert.equal(stored?.spotifyUnmatchedCount, 0);
+    assert.equal(stored?.youtubeDone, true);
+    assert.deepEqual(stored?.youtubeIds, ["vid-1"]);
+    assert.equal(stored?.youtubeUnmatched.length, 1);
+    assert.equal(stored?.youtubeUnmatchedCount, 1);
+
+    const urls: string[] = [];
+    globalThis.fetch = recordingFetch(urls, SPOTIFY_ROUTES);
+    const resumed = await syncPlaylists(
+      kv,
+      credentials,
+      1_700_000_000_000,
+      undefined,
+      {
+        pause: () => Promise.resolve(),
+      }
+    );
+    assert.equal(resumed.playlists[0]?.deferred, false);
+    assert.equal(resumed.playlists[0]?.spotify.wrote, true);
+    assert.equal(resumed.playlists[0]?.youtube.wrote, false);
+    assert.equal(
+      urls.some((url) => url.includes("youtube/v3")),
+      false
+    );
+    assert.equal(
+      urls.some((url) => url.includes("api.spotify.com/v1/search")),
+      true
+    );
   });
 });
 

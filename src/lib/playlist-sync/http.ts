@@ -54,6 +54,31 @@ export const youtubeQuotaError = (): Error => {
 export const isYoutubeQuotaError = (error: unknown): boolean =>
   error instanceof Error && error.name === "YoutubeQuotaError";
 
+/** playlistItems.insert returns this when the video id no longer exists. */
+export const youtubeVideoNotFoundError = (): Error => {
+  const error = new Error("YouTube video was not found.");
+  error.name = "YoutubeVideoNotFoundError";
+  return error;
+};
+
+export const isYoutubeVideoNotFoundError = (error: unknown): boolean =>
+  error instanceof Error && error.name === "YoutubeVideoNotFoundError";
+
+export const isServiceStatusError = (error: unknown): error is Error =>
+  error instanceof Error && error.name === "ServiceStatusError";
+
+/** Spotify and Apple 429/5xx should be tried again, not skipped for good. */
+export const isRetryableServiceError = (error: unknown): boolean => {
+  if (!isServiceStatusError(error)) {
+    return false;
+  }
+
+  const status = Number(
+    error.message.slice(error.message.lastIndexOf(" ") + 1)
+  );
+  return status === 429 || status >= 500;
+};
+
 export const bytesToHex = (bytes: Uint8Array): string => {
   let hex = "";
   for (const byte of bytes) {
