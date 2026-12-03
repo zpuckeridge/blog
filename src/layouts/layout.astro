@@ -19,6 +19,8 @@ const internalLink = {
   ],
 };
 
+// Home is how people leave a subpage. A hover-only prerender is still parsing
+// when the avatar is clicked, so start that prerender as soon as the page loads.
 const speculationRules = JSON.stringify({
   prefetch: [
     {
@@ -29,9 +31,15 @@ const speculationRules = JSON.stringify({
   ],
   prerender: [
     {
+      eagerness: "immediate",
+      urls: ["/"],
+    },
+    {
       eagerness: "moderate",
       source: "document",
-      where: internalLink,
+      where: {
+        and: [...internalLink.and, { not: { href_matches: "/" } }],
+      },
     },
   ],
 });

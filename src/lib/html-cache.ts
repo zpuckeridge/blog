@@ -1,12 +1,19 @@
 import { isProtectedVideoPath } from "@/lib/video-paths";
 
 /**
- * HTML that links hashed CSS must not sit in the CDN. `s-maxage` on
- * Cache-Control is what the edge actually stores; a no-store CDN header does
- * not override it. The Cache API copy uses {@link WORKER_HTML_CACHE_CONTROL}
- * and is keyed by asset revision, so a deploy cannot replay a deleted stylesheet.
+ * Browser-facing freshness for HTML.
+ *
+ * `private, no-cache` revalidates on a normal load, so a deploy cannot show
+ * HTML that points at a deleted stylesheet, and shared caches must not store
+ * the document. It still allows the back-forward cache. `no-store` does not:
+ * combined with the home page's Lanyard socket and status fetches, Chrome
+ * reloads `/` from scratch on the way back.
+ *
+ * Do not put `s-maxage` here. That is what the CDN actually stores, and a
+ * no-store CDN header does not override it. The Cache API copy uses
+ * {@link WORKER_HTML_CACHE_CONTROL} and is keyed by asset revision.
  */
-export const HTML_CACHE_CONTROL = "no-store";
+export const HTML_CACHE_CONTROL = "private, no-cache";
 
 export const CDN_CACHE_CONTROL = "no-store";
 

@@ -15,7 +15,8 @@ import {
 describe("html cache policy", () => {
   it("does not let a shared cache keep HTML after the asset hash changes", () => {
     assert.equal(CDN_CACHE_CONTROL, "no-store");
-    assert.equal(HTML_CACHE_CONTROL, "no-store");
+    assert.equal(HTML_CACHE_CONTROL, "private, no-cache");
+    assert.equal(HTML_CACHE_CONTROL.includes("no-store"), false);
     assert.equal(HTML_CACHE_CONTROL.includes("s-maxage"), false);
     assert.equal(WORKER_HTML_CACHE_CONTROL.includes("s-maxage=3600"), true);
     assert.equal(
