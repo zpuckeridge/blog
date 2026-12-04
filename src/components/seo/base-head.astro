@@ -1,14 +1,17 @@
 ---
 import type { PageMetadata } from "@/lib/metadata";
+import type { ProfileAvatar } from "@/lib/profile-avatar";
 
 interface Props {
+  avatar: ProfileAvatar;
   canonicalUrl?: string;
   fullTitle: string;
   meta?: PageMetadata;
   rootDefaults?: boolean;
 }
 
-const { canonicalUrl, fullTitle, meta, rootDefaults = false } = Astro.props;
+const { avatar, canonicalUrl, fullTitle, meta, rootDefaults = false } =
+  Astro.props;
 
 const og = meta?.openGraph;
 const tw = meta?.twitter;
@@ -30,10 +33,14 @@ const twImageList = (() => {
 ---
 
 <meta content="strict-origin-when-cross-origin" name="referrer" />
-<link href="/favicon.ico" rel="icon" sizes="32x32" />
-<link href="/avatar-2026-small.avif" rel="icon" sizes="128x128" type="image/avif" />
-<link href="/favicon.png" rel="icon" sizes="128x128" type="image/png" />
-<link href="/apple-touch-icon.png" rel="apple-touch-icon" sizes="128x128" />
+<link href={avatar.faviconIcoSrc} rel="icon" sizes="32x32" />
+<link href={avatar.src} rel="icon" sizes="128x128" type="image/avif" />
+<link href={avatar.faviconPngSrc} rel="icon" sizes="128x128" type="image/png" />
+<link
+  href={avatar.appleTouchIconSrc}
+  rel="apple-touch-icon"
+  sizes="128x128"
+/>
 
 <title>{fullTitle}</title>
 

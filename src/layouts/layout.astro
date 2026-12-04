@@ -7,6 +7,7 @@ import BaseHead from "@/components/seo/base-head.astro";
 import JsonLd from "@/components/seo/json-ld.astro";
 import type { JsonLdCollectionItem } from "@/lib/json-ld";
 import type { PageMetadata } from "@/lib/metadata";
+import { profileAvatar } from "@/lib/profile-avatar";
 import { siteLocale } from "@/lib/site";
 import { DARK_MODE_QUERY, THEME_STORAGE_KEY } from "@/lib/theme";
 
@@ -73,6 +74,8 @@ const {
   meta,
   rootDefaults = false,
 } = Astro.props;
+
+const avatar = profileAvatar();
 ---
 
 <!doctype html>
@@ -98,6 +101,7 @@ const {
     <script data-astro-rerun is:inline set:html={themeBootScript} />
     <script is:inline set:html={speculationRules} type="speculationrules" />
     <BaseHead
+      avatar={avatar}
       canonicalUrl={canonicalUrl}
       fullTitle={fullTitle}
       meta={meta}
@@ -119,7 +123,12 @@ const {
       Skip to main content
     </a>
     <div class="min-h-screen overflow-x-clip">
-      <Navigation client:idle pathname={Astro.url.pathname} />
+      <Navigation
+        avatarSrc={avatar.src}
+        avatarZoomSrc={avatar.zoomSrc}
+        client:idle
+        pathname={Astro.url.pathname}
+      />
       <main id="main" tabindex="-1">
         <slot />
       </main>
