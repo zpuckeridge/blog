@@ -2,7 +2,9 @@
 import ArticlesPage from "@/components/articles-page";
 import Layout from "@/layouts/layout.astro";
 import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
-import { readArticles } from "@/lib/read-articles";
+import { getReadArticles } from "@/lib/directus-content";
+
+const articles = await getReadArticles();
 
 const pageMeta = createPageMetadata({
   description:
@@ -19,5 +21,5 @@ const fullTitle = formatPageTitle("Articles");
   fullTitle={fullTitle}
   meta={pageMeta}
 >
-  <ArticlesPage articles={readArticles} client:idle />
+  <ArticlesPage articles={articles} client:idle />
 </Layout>
