@@ -124,7 +124,7 @@ describe("formatContributionPopover", () => {
     );
   });
 
-  it("falls back when the day has contributions but no counted events", () => {
+  it("lists every item when the day has contributions but no counted events", () => {
     assert.equal(
       formatContributionPopover(
         day({
@@ -137,7 +137,17 @@ describe("formatContributionPopover", () => {
           reviews: 0,
         })
       ),
-      "4 contributions on 12 March 2026"
+      [
+        "12 March 2026",
+        "4 contributions",
+        "0 commits",
+        "0 issues",
+        "0 pull requests",
+        "0 pull request reviews",
+        "0 repositories touched",
+        "0 lines added",
+        "0 lines removed",
+      ].join("\n")
     );
   });
 

@@ -112,18 +112,8 @@ export const buildDayActivity = (
 export const formatContributionPopover = (day: ContributionDay): string => {
   const date = formatPublishedLongDate(day.date);
   const { activity } = day;
-  const contributionLine = `${countLabel(day.contributionCount, "contribution", "contributions")} on ${date}`;
   if (!activity) {
-    return contributionLine;
-  }
-
-  const counted =
-    activity.commits +
-    activity.issues +
-    activity.pullRequests +
-    activity.reviews;
-  if (counted === 0 && day.contributionCount > 0) {
-    return contributionLine;
+    return `${countLabel(day.contributionCount, "contribution", "contributions")} on ${date}`;
   }
 
   const lines = [
