@@ -13,6 +13,19 @@ const LOCATION_CATEGORY_DOT_CLASS: Record<LocationCategory, string> = {
   work: "bg-blue-500",
 };
 
+/** Activity-page chart for the live place status. */
+export const activityChartHref = (category: string): string => {
+  if (category === "work" || category === "transit") {
+    return "/activity#at-work";
+  }
+
+  if (category === "social") {
+    return "/activity#socialising";
+  }
+
+  return "/activity#at-home";
+};
+
 export const locationDotClass = (category: string, stale: boolean): string => {
   if (stale) {
     return LOCATION_DOT_FALLBACK;
@@ -202,8 +215,8 @@ const seedLocationFromProduction = async (
     }
 
     const zone =
-      payload.category === "work" || payload.category === "home"
-        ? payload.category
+      payload.category === "work" || payload.category === "transit"
+        ? "work"
         : "home";
 
     const record: LocationStatusRecord = {

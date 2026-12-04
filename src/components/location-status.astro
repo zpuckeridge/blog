@@ -1,5 +1,5 @@
 ---
-import { locationDotClass } from "@/lib/location-status";
+import { activityChartHref, locationDotClass } from "@/lib/location-status";
 import type { LocationPublicResponse } from "@/lib/location-status";
 import { formatRelativeTime } from "@/lib/relative-time";
 
@@ -42,7 +42,7 @@ const initialDotClass = getInitialDotClass(initial);
     initial?.isStale && "opacity-60",
   ]}
   data-location-status
-  href="/activity"
+  href={activityChartHref(initial?.category ?? "away")}
 >
   <div
     class:list={[
@@ -64,9 +64,11 @@ const initialDotClass = getInitialDotClass(initial);
 
 <script>
   import { isLikelyBot } from "@/lib/is-likely-bot";
-  import { locationDotClass } from "@/lib/location-status";
+  import { activityChartHref, locationDotClass } from "@/lib/location-status";
   import { formatRelativeTime } from "@/lib/relative-time";
   import { syncStatusPulse } from "@/lib/sync-status-pulse";
+
+  const locationPollIds = new Set();
 
   const initLocationStatus = () => {
     for (const root of document.querySelectorAll("[data-location-status]")) {
@@ -97,6 +99,9 @@ const initialDotClass = getInitialDotClass(initial);
         dot.className = `my-auto h-2 w-2 shrink-0 ${dotColor}`;
         syncStatusPulse(dot, shouldPulse);
         root.classList.toggle("opacity-60", payload.isStale);
+        if (root instanceof HTMLAnchorElement) {
+          root.href = activityChartHref(payload.category);
+        }
 
         const relativeTime = formatRelativeTime(payload.updatedAt);
         label.textContent = payload.isStale
@@ -133,10 +138,20 @@ const initialDotClass = getInitialDotClass(initial);
       };
 
       void fetchStatus();
-      window.setInterval(() => {
-        void fetchStatus();
-      }, 60_000);
+      locationPollIds.add(
+        window.setInterval(() => {
+          void fetchStatus();
+        }, 60_000)
+      );
     }
+  };
+
+  const teardownLocationStatus = () => {
+    for (const pollId of locationPollIds) {
+      window.clearInterval(pollId);
+    }
+
+    locationPollIds.clear();
   };
 
   const scheduleLocationInit = () => {
@@ -150,4 +165,5 @@ const initialDotClass = getInitialDotClass(initial);
 
   scheduleLocationInit();
   document.addEventListener("astro:page-load", scheduleLocationInit);
+  document.addEventListener("astro:before-swap", teardownLocationStatus);
 </script>
