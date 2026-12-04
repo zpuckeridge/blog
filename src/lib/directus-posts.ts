@@ -23,42 +23,78 @@ const POST_FIELDS = [
   "work_in_progress",
 ] as const;
 
-const POST_FIELDS_WITHOUT_WIP = POST_FIELDS.filter(
-  (field) => field !== "work_in_progress"
-);
-
-const requestPublishedPosts = async (query: {
+const requestPublishedPosts = async <T extends readonly string[]>(query: {
+  fields: T;
   filter: {
     slug?: { _eq: string };
     status: { _eq: "published" };
   };
   limit?: number;
 }): Promise<Post[]> => {
+  const fields = query.fields as readonly (typeof POST_FIELDS)[number][];
+  const usesWipField = fields.includes("work_in_progress");
+
   try {
     return (await getDirectus().request(
       readItems("posts", {
-        fields: [...POST_FIELDS],
-        ...query,
+        fields: [...query.fields],
+        filter: query.filter,
+        limit: query.limit,
       })
     )) as Post[];
   } catch (error) {
-    if (!isUnknownWorkInProgressFieldError(error)) {
+    if (!usesWipField || !isUnknownWorkInProgressFieldError(error)) {
       throw error;
     }
 
+    const fieldsWithoutWip = fields.filter(
+      (field) => field !== "work_in_progress"
+    );
+
     return (await getDirectus().request(
       readItems("posts", {
-        fields: [...POST_FIELDS_WITHOUT_WIP],
-        ...query,
+        fields: fieldsWithoutWip,
+        filter: query.filter,
+        limit: query.limit,
       })
     )) as Post[];
   }
 };
 
+const HOMEPAGE_POST_FIELDS = [
+  "title",
+  "slug",
+  "date_created",
+  "status",
+] as const;
+
+export type HomepagePostPreview = Pick<
+  Post,
+  (typeof HOMEPAGE_POST_FIELDS)[number]
+>;
+
+export const getHomepagePosts = (): Promise<HomepagePostPreview[]> =>
+  withContentCache("posts:homepage-preview", async () => {
+    try {
+      return await requestPublishedPosts({
+        fields: [...HOMEPAGE_POST_FIELDS],
+        filter: {
+          status: {
+            _eq: "published",
+          },
+        },
+      });
+    } catch (error) {
+      console.error("Error fetching homepage posts:", error);
+      return [];
+    }
+  });
+
 export const getPosts = (): Promise<Post[]> =>
   withContentCache("posts", async () => {
     try {
       return await requestPublishedPosts({
+        fields: [...POST_FIELDS],
         filter: {
           status: {
             _eq: "published",
@@ -79,6 +115,7 @@ export const getPostBySlug = (slug: string): Promise<Post | null> =>
 
     try {
       const posts = await requestPublishedPosts({
+        fields: [...POST_FIELDS],
         filter: {
           slug: {
             _eq: slug,

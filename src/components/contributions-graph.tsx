@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import useSWR from "swr";
 
 import ContributionSummary from "@/components/contribution-summary";
+import ContributionsGraphSkeleton from "@/components/contributions-graph-skeleton";
 import { formatContributionPopover } from "@/lib/contribution-day-activity";
 import type { ContributionCollectionStats } from "@/lib/contribution-summary";
 import {
@@ -363,13 +364,19 @@ const ContributionsGraph = ({
     );
   }
 
+  const showSkeleton =
+    !hasInitialContributions &&
+    contributions.length === 0 &&
+    (!shouldFetch || isLoading);
+
   return (
     <div
-      className="w-full border-0 bg-transparent p-0 text-left transition-opacity duration-200 ease-in-out"
+      className="w-full border-0 bg-transparent p-0 text-left"
       ref={containerElementRef}
-      style={{ opacity: isLoading ? 0.5 : 1 }}
     >
-      {isLoading ? null : (
+      {showSkeleton ? (
+        <ContributionsGraphSkeleton />
+      ) : (
         <div className="space-y-2">
           <ContributionsGrid
             activeDate={activeDate}

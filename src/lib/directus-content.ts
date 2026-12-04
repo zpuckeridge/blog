@@ -32,7 +32,12 @@ const VIDEO_FIELDS = [
 
 export type { DirectusFileMeta } from "@/lib/directus-files";
 export { getDirectusFileMeta } from "@/lib/directus-files";
-export { getPostBySlug, getPosts } from "@/lib/directus-posts";
+export {
+  getHomepagePosts,
+  getPostBySlug,
+  getPosts,
+} from "@/lib/directus-posts";
+export type { HomepagePostPreview } from "@/lib/directus-posts";
 
 const USE_FIELDS = [
   "id",
@@ -272,6 +277,39 @@ export const getUses = (): Promise<UseItem[]> =>
     },
     { shouldCache: (items) => items.length > 0 }
   );
+
+const HOMEPAGE_PROJECT_FIELDS = [
+  "name",
+  "link",
+  "status",
+  "year_completed",
+  "date_created",
+] as const;
+
+export type HomepageProjectPreview = Pick<
+  Project,
+  (typeof HOMEPAGE_PROJECT_FIELDS)[number]
+>;
+
+export const getHomepageProjects = (): Promise<HomepageProjectPreview[]> =>
+  withContentCache("projects:homepage-preview", async () => {
+    try {
+      const projects = await getDirectus().request(
+        readItems("projects", {
+          fields: [...HOMEPAGE_PROJECT_FIELDS],
+          filter: {
+            status: {
+              _in: ["published", "archived", "work_in_progress"],
+            },
+          },
+        })
+      );
+
+      return projects as HomepageProjectPreview[];
+    } catch {
+      return [];
+    }
+  });
 
 export const getProjects = (): Promise<Project[]> =>
   withContentCache("projects", async () => {
