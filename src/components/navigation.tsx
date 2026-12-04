@@ -1,12 +1,9 @@
 import { Drawer } from "@base-ui/react/drawer";
 import { Menu } from "@base-ui/react/menu";
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { RxHamburgerMenu, RxLockClosed } from "react-icons/rx";
 
-import MenuThemeToggle, {
-  isThemeShortcut,
-  toggleResolvedTheme,
-} from "@/components/menu-theme-toggle";
+import MenuThemeToggle from "@/components/menu-theme-toggle";
 import SiteImage from "@/components/site-image";
 import { ImageZoom } from "@/components/zoom-image";
 import { menuItems } from "@/lib/menu-items";
@@ -14,6 +11,8 @@ import { isEditableTarget } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 interface NavigationProps {
+  avatarSrc: string;
+  avatarZoomSrc: string;
   pathname: string;
 }
 
@@ -22,13 +21,21 @@ const drawerEase = "ease-[cubic-bezier(0.32,0.72,0,1)]";
 const drawerLinkClassName =
   "flex min-h-14 items-center justify-center border border-border px-3 text-center text-base text-muted-foreground active:bg-background active:text-foreground";
 const mobileNavQuery = "(max-width: 767px)";
+const desktopMenuQuery = "(min-width: 768px)";
+
+const DesktopMenuPopup = lazy(() => import("./desktop-menu-popup"));
 
 const isCurrentItem = (pathname: string, href: string) =>
   pathname === href || pathname.startsWith(`${href}/`);
 
-const Navigation = ({ pathname }: NavigationProps) => {
+const Navigation = ({
+  avatarSrc,
+  avatarZoomSrc,
+  pathname,
+}: NavigationProps) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [desktopMenuReady, setDesktopMenuReady] = useState(false);
   const isHome = pathname === "/";
 
   useEffect(() => {
@@ -54,6 +61,7 @@ const Navigation = ({ pathname }: NavigationProps) => {
         return;
       }
 
+      setDesktopMenuReady(true);
       setMenuOpen((open) => !open);
     };
 
@@ -72,14 +80,27 @@ const Navigation = ({ pathname }: NavigationProps) => {
     media.addEventListener("change", onChange);
     return () => media.removeEventListener("change", onChange);
   }, []);
+
+  useEffect(() => {
+    const media = window.matchMedia(desktopMenuQuery);
+    const enable = () => {
+      if (media.matches) {
+        setDesktopMenuReady(true);
+      }
+    };
+
+    enable();
+    media.addEventListener("change", enable);
+    return () => media.removeEventListener("change", enable);
+  }, []);
   const avatar = (
     <SiteImage
       alt="Zacchary Puckeridge"
       className="aspect-square size-6 object-cover"
       height={100}
-      src="/avatar-2026-small.avif"
+      src={avatarSrc}
       width={100}
-      zoomSrc="/avatar-2026.avif"
+      zoomSrc={avatarZoomSrc}
     />
   );
 
@@ -96,7 +117,15 @@ const Navigation = ({ pathname }: NavigationProps) => {
       )}
 
       <nav aria-hidden={drawerOpen} aria-label="Site" className="max-md:hidden">
-        <Menu.Root onOpenChange={setMenuOpen} open={menuOpen}>
+        <Menu.Root
+          onOpenChange={(open) => {
+            if (open) {
+              setDesktopMenuReady(true);
+            }
+            setMenuOpen(open);
+          }}
+          open={menuOpen}
+        >
           <Menu.Trigger
             aria-keyshortcuts="0"
             aria-label="Menu"
@@ -107,86 +136,11 @@ const Navigation = ({ pathname }: NavigationProps) => {
           >
             <RxHamburgerMenu aria-hidden="true" className="size-4" />
           </Menu.Trigger>
-          <Menu.Portal>
-            <Menu.Positioner align="end" sideOffset={6}>
-              <Menu.Popup
-                className={cn(
-                  "z-50 min-w-36 origin-(--transform-origin) bg-muted text-foreground text-sm outline-hidden dark:bg-neutral-900 dark:text-muted-foreground",
-                  "transition-[scale,opacity] duration-150 data-[instant]:transition-none data-[ending-style]:scale-95 data-[ending-style]:opacity-0 data-[starting-style]:scale-95 data-[starting-style]:opacity-0",
-                  menuEase
-                )}
-                onKeyDown={(event) => {
-                  if (isThemeShortcut(event)) {
-                    // Also stops the menu's typeahead jumping to "Timeline".
-                    event.preventDefault();
-                    event.preventBaseUIHandler();
-                    toggleResolvedTheme();
-                    return;
-                  }
-
-                  if (event.altKey || event.ctrlKey || event.metaKey) {
-                    return;
-                  }
-
-                  const index = Math.trunc(Number(event.key)) - 1;
-                  const item = menuItems[index];
-                  if (!Number.isInteger(index) || !item) {
-                    return;
-                  }
-
-                  event.preventDefault();
-                  window.location.assign(item.href);
-                }}
-              >
-                {menuItems.map((item, index) => {
-                  const isActive = isCurrentItem(pathname, item.href);
-
-                  return (
-                    <Menu.LinkItem
-                      aria-current={isActive ? "page" : undefined}
-                      className={cn(
-                        "flex items-baseline gap-2 px-3 py-1 outline-hidden select-none data-highlighted:bg-background data-highlighted:text-foreground",
-                        isActive && "text-foreground"
-                      )}
-                      href={item.href}
-                      key={item.href}
-                    >
-                      <span
-                        aria-hidden="true"
-                        className="w-3 shrink-0 tabular-nums text-muted-foreground"
-                      >
-                        {index + 1}
-                      </span>
-                      {item.label}
-                      {item.locked ? (
-                        <>
-                          <RxLockClosed
-                            aria-hidden="true"
-                            className="ml-auto size-3 shrink-0 self-center"
-                          />
-                          <span className="sr-only">(password protected)</span>
-                        </>
-                      ) : null}
-                    </Menu.LinkItem>
-                  );
-                })}
-                <div className="border-border border-t">
-                  <MenuThemeToggle
-                    className="flex w-full items-baseline gap-2 px-3 py-1 text-left outline-hidden select-none [&:hover]:bg-background [&:hover]:text-foreground"
-                    iconClassName="ml-auto size-3 shrink-0 self-center"
-                  >
-                    <span
-                      aria-hidden="true"
-                      className="w-3 shrink-0 tabular-nums text-muted-foreground"
-                    >
-                      T
-                    </span>
-                    Theme
-                  </MenuThemeToggle>
-                </div>
-              </Menu.Popup>
-            </Menu.Positioner>
-          </Menu.Portal>
+          {desktopMenuReady ? (
+            <Suspense fallback={null}>
+              <DesktopMenuPopup pathname={pathname} />
+            </Suspense>
+          ) : null}
         </Menu.Root>
       </nav>
       <Drawer.Root
