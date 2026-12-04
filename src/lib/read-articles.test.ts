@@ -15,6 +15,14 @@ describe("readArticles", () => {
       [
         [
           "2026-12-04",
+          "https://www.piratewires.com/p/meet-palantirs-head-of-vibes-focus-566",
+        ],
+        [
+          "2026-12-04",
+          "https://www.piratewires.com/p/inside-peter-thiels-nashville-antichrist",
+        ],
+        [
+          "2026-12-04",
           "https://willllliam.com/blog/aching-for-something-more/",
         ],
         ["2026-12-04", "https://blog.samaltman.com/2279512"],
@@ -64,6 +72,8 @@ describe("readArticles", () => {
       sorted.map((article) => article.title),
       [
         "Tomorrow",
+        "Meet Palantir’s Head of Vibes: ‘Focus On the People Who Love You’",
+        "Inside Peter Thiel’s Nashville Antichrist Lectures",
         "Aching for Something More",
         "Here is a photo of my family",
         "Yesterday",
