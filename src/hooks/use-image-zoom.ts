@@ -129,13 +129,11 @@ export const useImageZoom = ({
   const restoreFocusRef = useRef<HTMLElement | null>(null);
   const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const zoomSessionRef = useRef(0);
-  const pendingAspectRatioRef = useRef<number | null>(null);
   const [lockedBox, setLockedBox] = useState<LockedBox | null>(null);
   const [flyImage, setFlyImage] = useState<FlyImage | null>(null);
   const [overlaySrc, setOverlaySrc] = useState<string | null>(null);
   const [isOverlayMounted, setIsOverlayMounted] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
-  const isExpandedRef = useRef(false);
 
   const setSlotRef = useCallback((slot: HTMLElement | null) => {
     slotRef.current = slot;
@@ -144,20 +142,6 @@ export const useImageZoom = ({
 
   const reduceMotion = prefersReducedMotion();
   const transitionMs = reduceMotion ? 0 : ZOOM_TRANSITION_MS;
-
-  useEffect(() => {
-    isExpandedRef.current = isExpanded;
-  }, [isExpanded]);
-
-  const applyPendingAspectRatio = useCallback(() => {
-    const pending = pendingAspectRatioRef.current;
-    if (pending === null) {
-      return;
-    }
-
-    pendingAspectRatioRef.current = null;
-    setFlyImage((current) => withAspectRatio(current, pending));
-  }, []);
 
   const clearCloseTimer = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -192,7 +176,6 @@ export const useImageZoom = ({
     setIsExpanded(false);
     setFlyImage(null);
     setOverlaySrc(null);
-    pendingAspectRatioRef.current = null;
     unlockSlot();
     document.documentElement.classList.remove("image-zoom-open");
     const restore = restoreFocusRef.current ?? slotRef.current;
@@ -216,12 +199,10 @@ export const useImageZoom = ({
         return;
       }
 
-      if (isExpandedRef.current) {
-        setFlyImage((current) => withAspectRatio(current, aspectRatio));
-        return;
-      }
-
-      pendingAspectRatioRef.current = aspectRatio;
+      // Apply before the expand animation starts when we already know the
+      // full-image ratio. Waiting until the flight ends resizes the frame
+      // after it has landed.
+      setFlyImage((current) => withAspectRatio(current, aspectRatio));
     };
 
     const cached = cachedImageSize(fly.zoomSrc);
@@ -247,10 +228,19 @@ export const useImageZoom = ({
       return;
     }
 
-    const nextFlyImage = measureFlyImage(slot);
-    if (!nextFlyImage) {
+    const measured = measureFlyImage(slot);
+    if (!measured) {
       return;
     }
+
+    const cachedZoom = measured.zoomSrc
+      ? cachedImageSize(measured.zoomSrc)
+      : undefined;
+    const cachedAspect = cachedZoom ? aspectRatioFromSize(cachedZoom) : null;
+    const nextFlyImage =
+      cachedAspect === null
+        ? measured
+        : { ...measured, aspectRatio: cachedAspect };
 
     restoreFocusRef.current =
       document.activeElement instanceof HTMLElement
@@ -325,25 +315,14 @@ export const useImageZoom = ({
         return;
       }
 
-      if (isExpanded) {
-        applyPendingAspectRatio();
-        return;
-      }
-
-      if (!isOverlayMounted) {
+      if (isExpanded || !isOverlayMounted) {
         return;
       }
 
       clearCloseTimer();
       finishClose();
     },
-    [
-      applyPendingAspectRatio,
-      clearCloseTimer,
-      finishClose,
-      isExpanded,
-      isOverlayMounted,
-    ]
+    [clearCloseTimer, finishClose, isExpanded, isOverlayMounted]
   );
 
   const handleSlotClick = useCallback(
@@ -359,11 +338,6 @@ export const useImageZoom = ({
   );
 
   const setAspectRatio = useCallback((aspectRatio: number) => {
-    if (!isExpandedRef.current) {
-      pendingAspectRatioRef.current = aspectRatio;
-      return;
-    }
-
     setFlyImage((current) => withAspectRatio(current, aspectRatio));
   }, []);
 

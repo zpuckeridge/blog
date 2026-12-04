@@ -6,6 +6,7 @@ import { useImageZoom } from "@/hooks/use-image-zoom";
 import type { FlyImage } from "@/hooks/use-image-zoom";
 import { useMounted } from "@/hooks/use-mounted";
 import { fitImageFrame } from "@/lib/image-zoom-frame";
+import { normalizeImageSrc } from "@/lib/image-zoom-src";
 import { cn } from "@/lib/utils";
 
 const ZOOM_EASING = "cubic-bezier(0.4, 0, 0.2, 1)";
@@ -38,11 +39,13 @@ interface ViewportBox {
 
 const readViewport = (): ViewportBox => {
   const visual = window.visualViewport;
+  // Layout viewport stays put when the modal opens. visualViewport height
+  // can dip for a frame and snap back, which resizes the lightbox mid-zoom.
   return {
-    height: visual?.height ?? window.innerHeight,
+    height: window.innerHeight,
     offsetLeft: visual?.offsetLeft ?? 0,
     offsetTop: visual?.offsetTop ?? 0,
-    width: visual?.width ?? window.innerWidth,
+    width: window.innerWidth,
   };
 };
 
@@ -56,12 +59,8 @@ const useViewportSize = (): ViewportBox => {
 
     update();
     window.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("resize", update);
-    window.visualViewport?.addEventListener("scroll", update);
     return () => {
       window.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("resize", update);
-      window.visualViewport?.removeEventListener("scroll", update);
     };
   }, []);
 
@@ -78,7 +77,6 @@ const ImageZoomSlot = ({
   lockedBox,
   prefetchZoomSrc,
   setSlotRef,
-  transitionMs,
   wrapElement,
 }: {
   aspectVideo: boolean;
@@ -90,7 +88,6 @@ const ImageZoomSlot = ({
   lockedBox: { height: number; width: number } | null;
   prefetchZoomSrc: () => void;
   setSlotRef: React.RefCallback<HTMLElement>;
-  transitionMs: number;
   wrapElement: "div" | "span";
 }) => {
   const Inner = wrapElement;
@@ -104,10 +101,6 @@ const ImageZoomSlot = ({
     slotSizeClass,
     !isDisabled && "[&_img]:cursor-zoom-in"
   );
-  const slotTransition =
-    lockedBox && transitionMs > 0
-      ? `width ${transitionMs}ms ${ZOOM_EASING}, height ${transitionMs}ms ${ZOOM_EASING}`
-      : undefined;
   const slotStyle = lockedBox
     ? {
         height: lockedBox.height,
@@ -115,7 +108,6 @@ const ImageZoomSlot = ({
         maxWidth: lockedBox.width,
         minHeight: lockedBox.height,
         minWidth: lockedBox.width,
-        transition: slotTransition,
         width: lockedBox.width,
       }
     : undefined;
@@ -180,10 +172,9 @@ const ImageZoomOverlay = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
-  const [expandSettled, setExpandSettled] = useState(false);
   const viewport = useViewportSize();
-  const overlayFit =
-    isExpanded && (expandSettled || transitionMs === 0) ? "contain" : "cover";
+  // Cover for the whole flight. Switching to contain before the frame matches
+  // the decoded image letterboxes it, so the picture looks shorter for a moment.
   const transition = flyBoxTransition(transitionMs);
   const expandedFrame = fitImageFrame(
     flyImage.aspectRatio,
@@ -275,13 +266,6 @@ const ImageZoomOverlay = ({
   }, [close]);
 
   const onFlyTransitionEnd = (event: TransitionEvent<HTMLButtonElement>) => {
-    if (
-      isExpanded &&
-      (event.propertyName === "width" || event.propertyName === "height")
-    ) {
-      setExpandSettled(true);
-    }
-
     handleFlyTransitionEnd(event);
   };
 
@@ -316,19 +300,29 @@ const ImageZoomOverlay = ({
       >
         <img
           alt={flyImage.alt}
-          className="pointer-events-none size-full select-none"
+          className="pointer-events-none absolute inset-0 size-full select-none"
           decoding="async"
           draggable={false}
           fetchPriority="high"
           onLoad={(event) => {
-            const { naturalHeight, naturalWidth } = event.currentTarget;
+            const img = event.currentTarget;
+            const shown = img.currentSrc || img.src;
+            // A late thumbnail load must not replace the full-image ratio.
+            if (
+              flyImage.zoomSrc &&
+              normalizeImageSrc(shown) !== normalizeImageSrc(flyImage.zoomSrc)
+            ) {
+              return;
+            }
+
+            const { naturalHeight, naturalWidth } = img;
             if (naturalWidth > 0 && naturalHeight > 0) {
               onAspectRatio(naturalWidth / naturalHeight);
             }
           }}
           src={overlaySrc ?? flyImage.src}
           style={{
-            objectFit: overlayFit,
+            objectFit: "cover",
             objectPosition: "center",
           }}
         />
@@ -378,7 +372,6 @@ export const ImageZoom = ({
         lockedBox={lockedBox}
         prefetchZoomSrc={prefetchZoomSrc}
         setSlotRef={setSlotRef}
-        transitionMs={transitionMs}
         wrapElement={wrapElement}
       >
         {children}
