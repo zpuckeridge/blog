@@ -64,6 +64,7 @@ describe("buildJsonLdPayload", () => {
       ["/activity", "Activity"],
       ["/uses", "Uses"],
       ["/colophon", "Colophon"],
+      ["/about/articles", "Articles"],
       ["/about/books", "Books"],
       ["/about/movies", "Movies"],
       ["/about/credits", "Credits"],

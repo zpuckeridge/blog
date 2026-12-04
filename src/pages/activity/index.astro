@@ -1,17 +1,20 @@
 ---
 import ActivityFeed from "@/components/activity-feed";
+import ActivityLists from "@/components/activity-lists";
 import ActivityRhythms from "@/components/activity-rhythms.astro";
 import Layout from "@/layouts/layout.astro";
 import { ACTIVITY_FEED_NAME } from "@/lib/activity-api";
+import { getBooks, getCredits, getMovies } from "@/lib/directus-content";
+import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
+import { readArticles } from "@/lib/read-articles";
 import { getServerActivityCharts } from "@/lib/rhythm-charts";
 import { workersEnv } from "@/lib/workers-env";
-import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
 
 export const prerender = false;
 
 const pageMeta = createPageMetadata({
   description:
-    "What I've been up to: time in bed, meals, time at work and at home, plus a live anonymous view of recent visits.",
+    "What I've been up to: time in bed, meals, time at work and at home, articles and books I've read, films I've watched and been credited in, plus a live anonymous view of recent visits.",
   noIndex: true,
   path: "/activity",
   title: "Activity",
@@ -19,9 +22,12 @@ const pageMeta = createPageMetadata({
 
 const fullTitle = formatPageTitle("Activity");
 const activityStore = workersEnv.ACTIVITY_FEED_STORE;
-const [initialEvents, charts] = await Promise.all([
+const [initialEvents, charts, books, movies, credits] = await Promise.all([
   activityStore ? activityStore.getByName(ACTIVITY_FEED_NAME).list() : [],
   getServerActivityCharts(),
+  getBooks(),
+  getMovies(),
+  getCredits(),
 ]);
 
 Astro.response.headers.set("Cache-Control", "private, no-store");
@@ -39,6 +45,13 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
         <ActivityRhythms charts={charts} />
       ) : null
     }
+    <ActivityLists
+      articles={readArticles}
+      books={books}
+      client:idle
+      credits={credits}
+      movies={movies}
+    />
     <ActivityFeed client:idle initialEvents={initialEvents} />
   </div>
 </Layout>

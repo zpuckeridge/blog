@@ -1,0 +1,23 @@
+---
+import ArticlesPage from "@/components/articles-page";
+import Layout from "@/layouts/layout.astro";
+import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
+import { readArticles } from "@/lib/read-articles";
+
+const pageMeta = createPageMetadata({
+  description:
+    "Articles I've read, with the day I finished each one.",
+  path: "/about/articles",
+  title: "Articles",
+});
+
+const fullTitle = formatPageTitle("Articles");
+---
+
+<Layout
+  canonicalUrl={pageMeta.alternates?.canonical}
+  fullTitle={fullTitle}
+  meta={pageMeta}
+>
+  <ArticlesPage articles={readArticles} client:idle />
+</Layout>

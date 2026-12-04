@@ -61,6 +61,13 @@ export const sitePages: SitePage[] = [
   },
   { href: VIDEOS_INDEX_PATH, label: "Videos", locked: true, menu: true },
   {
+    href: "/about/articles",
+    jsonLd: true,
+    label: "Articles",
+    llms: true,
+    sitemap: true,
+  },
+  {
     href: "/about/books",
     jsonLd: true,
     label: "Books",

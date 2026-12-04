@@ -3,13 +3,6 @@ import AboutPage from "@/components/about-page";
 import { getAge } from "@/components/age";
 import Layout from "@/layouts/layout.astro";
 import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
-import { getBooks, getCredits, getMovies } from "@/lib/directus-content";
-
-const [books, movies, credits] = await Promise.all([
-  getBooks(),
-  getMovies(),
-  getCredits(),
-]);
 
 const pageMeta = createPageMetadata({
   description: `I'm a ${getAge()} year old Reformed Baptist born and raised in Australia. Since childhood, I've had a natural affinity for computers, diving deep into video games, tinkering and taking apart old computers.`,
@@ -25,10 +18,5 @@ const fullTitle = formatPageTitle("About");
   fullTitle={fullTitle}
   meta={pageMeta}
 >
-  <AboutPage
-    books={books}
-    client:idle
-    credits={credits}
-    movies={movies}
-  />
+  <AboutPage client:idle />
 </Layout>
