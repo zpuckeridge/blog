@@ -12,6 +12,18 @@ export interface ReadArticle {
  */
 export const readArticles: readonly ReadArticle[] = [
   {
+    author: "Blake Dodge",
+    readOn: "2026-12-04",
+    title: "Meet Palantir’s Head of Vibes: ‘Focus On the People Who Love You’",
+    url: "https://www.piratewires.com/p/meet-palantirs-head-of-vibes-focus-566",
+  },
+  {
+    author: "G. B. Rango",
+    readOn: "2026-12-04",
+    title: "Inside Peter Thiel’s Nashville Antichrist Lectures",
+    url: "https://www.piratewires.com/p/inside-peter-thiels-nashville-antichrist",
+  },
+  {
     author: "willllliam",
     readOn: "2026-12-04",
     title: "Aching for Something More",
