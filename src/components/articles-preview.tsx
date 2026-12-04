@@ -19,7 +19,6 @@ import { articlesNewestFirst } from "@/lib/read-articles";
 import type { ReadArticle } from "@/lib/read-articles";
 
 const PREVIEW_LIMIT = 7;
-const CLIP_AFTER = 4;
 
 const ArticlesPreview = ({
   articles,
@@ -28,9 +27,7 @@ const ArticlesPreview = ({
 }) => {
   const sortedArticles = articlesNewestFirst(articles);
   const previewArticles = sortedArticles.slice(0, PREVIEW_LIMIT);
-  const clipped = sortedArticles.length > CLIP_AFTER;
   const [expandedArticle, setExpandedArticle] = useState<string | null>(null);
-  const clipPreview = clipped && expandedArticle === null;
 
   const handleToggle = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const id = e.currentTarget.dataset.id ?? "";
@@ -53,7 +50,7 @@ const ArticlesPreview = ({
           </a>
         </div>
         <div
-          className={`${expandableListItemsClassName} relative ${clipPreview ? "h-36 overflow-hidden" : ""}`}
+          className={`${expandableListItemsClassName} relative h-36 overflow-hidden`}
         >
           {previewArticles.map((article) => {
             const isExpanded = expandedArticle === article.url;
@@ -91,9 +88,7 @@ const ArticlesPreview = ({
               </div>
             );
           })}
-          {clipPreview ? (
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-20 bg-gradient-to-t from-white dark:from-background" />
-          ) : null}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-20 bg-gradient-to-t from-white dark:from-background" />
         </div>
       </div>
     </div>
