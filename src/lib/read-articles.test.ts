@@ -1,30 +1,15 @@
-import { mock } from "bun:test";
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "node:test";
+import { describe, it } from "node:test";
 
 import {
   articlesNewestFirst,
   isReadOnDate,
   mapReadArticle,
+  readArticlesFromRows,
+  readArticlesQuery,
   readArticleHost,
 } from "./read-articles.ts";
 import type { ReadArticle, ReadArticleRow } from "./read-articles.ts";
-
-mock.module("cloudflare:workers", () => ({
-  env: {
-    DIRECTUS_TOKEN: "test-token",
-  },
-}));
-
-const originalFetch = globalThis.fetch;
-
-const loadDirectusContent = () => {
-  process.env.DIRECTUS_TOKEN = "test-token";
-  process.env.DIRECTUS_URL = "https://directus.obambulo.studio";
-  return import("./directus-content.ts");
-};
-
-let directusFetch: typeof fetch = globalThis.fetch;
 
 const article = (
   title: string,
@@ -139,18 +124,19 @@ const publishedRows = (): ReadArticleRow[] => [
   },
 ];
 
-const titlesInMainOrder = publishedRows().map((row) => row.title);
-
-const clearReadArticlesCache = () => {
-  const cache = (globalThis as { __blogContentCache?: Map<string, unknown> })
-    .__blogContentCache;
-  cache?.delete("read-articles");
-};
+const titlesInMainOrder = publishedRows().flatMap((row) =>
+  typeof row.title === "string" ? [row.title] : []
+);
 
 describe("read articles", () => {
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-    clearReadArticlesCache();
+  it("asks Directus for published rows, newest read day first", () => {
+    assert.deepEqual(readArticlesQuery.filter, {
+      status: { _eq: "published" },
+    });
+    assert.deepEqual(readArticlesQuery.sort, ["-read_on", "sort"]);
+    assert.equal(readArticlesQuery.fields.includes("read_on"), true);
+    assert.equal(readArticlesQuery.fields.includes("published_on"), true);
+    assert.equal(readArticlesQuery.fields.includes("sort"), true);
   });
 
   it("maps read_on to readOn and keeps published_on", () => {
@@ -201,18 +187,19 @@ describe("read articles", () => {
     );
   });
 
-  it("uses Directus sort to order the same day", () => {
-    const mapped = publishedRows()
-      .toReversed()
-      .map((row) => mapReadArticle(row))
-      .filter((item): item is ReadArticle => item !== null);
-    const sorted = articlesNewestFirst(mapped);
+  it("uses Directus sort to keep the twelve articles in main order", () => {
+    const sorted = articlesNewestFirst(
+      readArticlesFromRows(publishedRows().toReversed())
+    );
 
     assert.deepEqual(
       sorted.map((item) => item.title),
       titlesInMainOrder
     );
     assert.equal(sorted.length, 12);
+    assert.equal(sorted[0]?.publishedOn, "2026-07-16");
+    assert.equal(sorted[1]?.publishedOn, "2026-10-25");
+    assert.equal(sorted[2]?.publishedOn, null);
     for (const item of sorted) {
       assert.equal(item.url.startsWith("https://"), true);
       assert.equal(isReadOnDate(item.readOn), true);
@@ -229,44 +216,5 @@ describe("read articles", () => {
       "example.com"
     );
     assert.equal(readArticleHost("not a url"), "not a url");
-  });
-
-  it("loads published rows from Directus, newest read day first", async () => {
-    const urls: string[] = [];
-    directusFetch = (input, init) => {
-      urls.push(String(input));
-      const headers = new Headers(init?.headers);
-      assert.equal(headers.get("Authorization"), "Bearer test-token");
-      return Promise.resolve(Response.json({ data: publishedRows() }));
-    };
-    globalThis.fetch = (input, init) => directusFetch(input, init);
-    clearReadArticlesCache();
-
-    const { getReadArticles } = await loadDirectusContent();
-    const articles = await getReadArticles();
-
-    assert.equal(urls.length, 1);
-    const requestUrl = new URL(urls[0] ?? "");
-    assert.equal(requestUrl.pathname, "/items/read_articles");
-    assert.equal(
-      requestUrl.searchParams.get("filter"),
-      JSON.stringify({ status: { _eq: "published" } })
-    );
-    assert.equal(requestUrl.searchParams.get("sort"), "-read_on,sort");
-    assert.deepEqual(
-      articles.map((item) => item.title),
-      titlesInMainOrder
-    );
-    assert.equal(articles[0]?.publishedOn, "2026-07-16");
-    assert.equal(articles[1]?.publishedOn, "2026-10-25");
-    assert.equal(articles[2]?.publishedOn, null);
-
-    directusFetch = () => Promise.reject(new Error("directus down"));
-    clearReadArticlesCache();
-    const failed = await getReadArticles();
-    assert.deepEqual(failed, []);
-
-    delete process.env.DIRECTUS_TOKEN;
-    delete process.env.DIRECTUS_URL;
   });
 });

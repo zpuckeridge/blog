@@ -84,6 +84,36 @@ export const articlesNewestFirst = (
     return left.sort - right.sort;
   });
 
+export const READ_ARTICLE_FIELDS = [
+  "id",
+  "status",
+  "date_created",
+  "date_updated",
+  "title",
+  "url",
+  "author",
+  "read_on",
+  "published_on",
+  "sort",
+] as const;
+
+export const readArticlesQuery = {
+  fields: [...READ_ARTICLE_FIELDS],
+  filter: {
+    status: {
+      _eq: "published" as const,
+    },
+  },
+  sort: ["-read_on", "sort"],
+};
+
+export const readArticlesFromRows = (
+  rows: readonly ReadArticleRow[]
+): ReadArticle[] =>
+  rows
+    .map((row) => mapReadArticle(row))
+    .filter((article): article is ReadArticle => article !== null);
+
 export const readArticleHost = (url: string): string => {
   try {
     const { host } = new URL(url);
