@@ -14,6 +14,8 @@ import {
   extractDirectusError,
   isUnknownUsesSortFieldError,
 } from "@/lib/directus-sdk-errors";
+import { mapReadArticle } from "@/lib/read-articles";
+import type { ReadArticle, ReadArticleRow } from "@/lib/read-articles";
 
 import { getDirectus } from "./directus";
 
@@ -163,6 +165,43 @@ export const getBooks = (): Promise<Book[]> =>
       return books as Book[];
     } catch (error) {
       console.error("Error fetching books:", error);
+      return [];
+    }
+  });
+
+const READ_ARTICLE_FIELDS = [
+  "id",
+  "status",
+  "date_created",
+  "date_updated",
+  "title",
+  "url",
+  "author",
+  "read_on",
+  "published_on",
+  "sort",
+] as const;
+
+export const getReadArticles = (): Promise<ReadArticle[]> =>
+  withContentCache("read-articles", async () => {
+    try {
+      const rows = await getDirectus().request(
+        readItems("read_articles", {
+          fields: [...READ_ARTICLE_FIELDS],
+          filter: {
+            status: {
+              _eq: "published",
+            },
+          },
+          sort: ["-read_on", "sort"],
+        })
+      );
+
+      return (rows as ReadArticleRow[])
+        .map((row) => mapReadArticle(row))
+        .filter((article): article is ReadArticle => article !== null);
+    } catch (error) {
+      console.error("Error fetching read articles:", error);
       return [];
     }
   });

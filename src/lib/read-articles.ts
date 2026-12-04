@@ -1,99 +1,88 @@
+const CALENDAR_DAY = /^\d{4}-\d{2}-\d{2}$/u;
+
 export interface ReadArticle {
   author: string;
+  /** Publication day from Directus, YYYY-MM-DD. Not shown. */
+  publishedOn: string | null;
   /** Brisbane calendar day the article was read, YYYY-MM-DD. */
   readOn: string;
+  /** Same-day order from Directus. Lower is shown first. Not shown. */
+  sort?: number;
   title: string;
   url: string;
 }
 
-/**
- * Articles I've read. Newest first.
- * On the same day, earlier rows are shown first.
- */
-export const readArticles: readonly ReadArticle[] = [
-  {
-    author: "Blake Dodge",
-    readOn: "2026-12-04",
-    title: "Meet Palantir’s Head of Vibes: ‘Focus On the People Who Love You’",
-    url: "https://www.piratewires.com/p/meet-palantirs-head-of-vibes-focus-566",
-  },
-  {
-    author: "G. B. Rango",
-    readOn: "2026-12-04",
-    title: "Inside Peter Thiel’s Nashville Antichrist Lectures",
-    url: "https://www.piratewires.com/p/inside-peter-thiels-nashville-antichrist",
-  },
-  {
-    author: "willllliam",
-    readOn: "2026-12-04",
-    title: "Aching for Something More",
-    url: "https://willllliam.com/blog/aching-for-something-more/",
-  },
-  {
-    author: "Sam Altman",
-    readOn: "2026-12-04",
-    title: "Here is a photo of my family",
-    url: "https://blog.samaltman.com/2279512",
-  },
-  {
-    author: "screen-relay",
-    readOn: "2026-12-01",
-    title: "screen-relay documentation",
-    url: "https://screen-relay.dev/docs",
-  },
-  {
-    author: "David George",
-    readOn: "2026-09-30",
-    title: "State of Markets II",
-    url: "https://www.a16z.news/p/state-of-markets-ii",
-  },
-  {
-    author: "TypeSafe",
-    readOn: "2026-09-10",
-    title: "The Bitterest Lesson",
-    url: "https://typesafe.ai/blog/bitterest-lesson",
-  },
-  {
-    author: "Richard I. Cook",
-    readOn: "2026-08-31",
-    title: "How Complex Systems Fail",
-    url: "https://how.complexsystems.fail/",
-  },
-  {
-    author: "Matthew Binshtok",
-    readOn: "2026-03-30",
-    title: "Agent responsibly",
-    url: "https://vercel.com/blog/agent-responsibly",
-  },
-  {
-    author: "Karri Saarinen",
-    readOn: "2026-03-24",
-    title: "Issue tracking is dead",
-    url: "https://linear.app/next",
-  },
-  {
-    author: "Edward Coristine",
-    readOn: "2026-02-27",
-    title: "Accessibility Matters",
-    url: "https://ndstudio.gov/posts/accessibility-matters",
-  },
-  {
-    author: "Lee Robinson",
-    readOn: "2026-02-03",
-    title: "Coding Agents & Complexity Budgets",
-    url: "https://leerob.com/agents",
-  },
-];
+export interface ReadArticleRow {
+  author?: unknown;
+  published_on?: unknown;
+  read_on?: unknown;
+  sort?: unknown;
+  title?: unknown;
+  url?: unknown;
+}
 
-const READ_ON_PATTERN = /^\d{4}-\d{2}-\d{2}$/u;
+const calendarDay = (value: unknown): string | null => {
+  if (typeof value !== "string") {
+    return null;
+  }
+
+  const day = value.slice(0, 10);
+  return CALENDAR_DAY.test(day) ? day : null;
+};
+
+const requiredText = (value: unknown): string | null => {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    return null;
+  }
+
+  return value;
+};
+
+export const mapReadArticle = (row: ReadArticleRow): ReadArticle | null => {
+  const readOn = calendarDay(row.read_on);
+  const title = requiredText(row.title);
+  const url = requiredText(row.url);
+  const author = requiredText(row.author);
+  if (!readOn || !title || !url || !author) {
+    return null;
+  }
+
+  const article: ReadArticle = {
+    author,
+    publishedOn: calendarDay(row.published_on),
+    readOn,
+    title,
+    url,
+  };
+  if (typeof row.sort === "number") {
+    article.sort = row.sort;
+  }
+
+  return article;
+};
 
 export const isReadOnDate = (value: string): boolean =>
-  READ_ON_PATTERN.test(value);
+  CALENDAR_DAY.test(value);
 
+/**
+ * Newest read day first. On the same day, the lower Directus sort comes first.
+ * Rows without a sort keep their existing relative order.
+ */
 export const articlesNewestFirst = (
   articles: readonly ReadArticle[]
 ): ReadArticle[] =>
-  articles.toSorted((left, right) => right.readOn.localeCompare(left.readOn));
+  articles.toSorted((left, right) => {
+    const byDay = right.readOn.localeCompare(left.readOn);
+    if (byDay !== 0) {
+      return byDay;
+    }
+
+    if (left.sort === undefined || right.sort === undefined) {
+      return 0;
+    }
+
+    return left.sort - right.sort;
+  });
 
 export const readArticleHost = (url: string): string => {
   try {

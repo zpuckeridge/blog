@@ -4,9 +4,13 @@ import ActivityLists from "@/components/activity-lists";
 import ActivityRhythms from "@/components/activity-rhythms.astro";
 import Layout from "@/layouts/layout.astro";
 import { ACTIVITY_FEED_NAME } from "@/lib/activity-api";
-import { getBooks, getCredits, getMovies } from "@/lib/directus-content";
+import {
+  getBooks,
+  getCredits,
+  getMovies,
+  getReadArticles,
+} from "@/lib/directus-content";
 import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
-import { readArticles } from "@/lib/read-articles";
 import { getServerActivityCharts } from "@/lib/rhythm-charts";
 import { workersEnv } from "@/lib/workers-env";
 
@@ -22,13 +26,15 @@ const pageMeta = createPageMetadata({
 
 const fullTitle = formatPageTitle("Activity");
 const activityStore = workersEnv.ACTIVITY_FEED_STORE;
-const [initialEvents, charts, books, movies, credits] = await Promise.all([
-  activityStore ? activityStore.getByName(ACTIVITY_FEED_NAME).list() : [],
-  getServerActivityCharts(),
-  getBooks(),
-  getMovies(),
-  getCredits(),
-]);
+const [initialEvents, charts, books, movies, credits, articles] =
+  await Promise.all([
+    activityStore ? activityStore.getByName(ACTIVITY_FEED_NAME).list() : [],
+    getServerActivityCharts(),
+    getBooks(),
+    getMovies(),
+    getCredits(),
+    getReadArticles(),
+  ]);
 
 Astro.response.headers.set("Cache-Control", "private, no-store");
 ---
@@ -46,7 +52,7 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
       ) : null
     }
     <ActivityLists
-      articles={readArticles}
+      articles={articles}
       books={books}
       client:idle
       credits={credits}
