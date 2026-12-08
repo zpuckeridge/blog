@@ -37,12 +37,12 @@ Go fast without weakening the gate: run independent work in parallel, start fixi
 
 Read `$ARGUMENTS` before §0. Combine freely.
 
-| Option | Effect |
-| --- | --- |
-| `no commit` (or `skip commit`) | Fix and verify, but do not commit or push. |
-| `no push` | Commit as normal, but do not push. |
-| `only:<stream>` | Run just that stream plus the gate parts it implies, and still fix. Streams: `bugbot`, `security`, `ui`, `checks`. `only:ui` implies Ultracite and React Doctor; `only:checks` runs the project check parts only. §4 safety still runs. |
-| `full` | Review the whole repo, not the branch diff: reviewers get the full repository, checks run full scope from the first pass, and there is no baseline split. |
+| Option                         | Effect                                                                                                                                                                                                                                  |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `no commit` (or `skip commit`) | Fix and verify, but do not commit or push.                                                                                                                                                                                              |
+| `no push`                      | Commit as normal, but do not push.                                                                                                                                                                                                      |
+| `only:<stream>`                | Run just that stream plus the gate parts it implies, and still fix. Streams: `bugbot`, `security`, `ui`, `checks`. `only:ui` implies Ultracite and React Doctor; `only:checks` runs the project check parts only. §4 safety still runs. |
+| `full`                         | Review the whole repo, not the branch diff: reviewers get the full repository, checks run full scope from the first pass, and there is no baseline split.                                                                               |
 
 Anything else in `$ARGUMENTS` is extra instructions (scope, areas to skip).
 
@@ -51,7 +51,7 @@ Anything else in `$ARGUMENTS` is extra instructions (scope, areas to skip).
 Do this in the parent, in parallel with launching §1 — never as a serial prelude that blocks reviews.
 
 - Read `package.json` scripts. If `scripts.check` is a chain of lint, typecheck, test, build, React Doctor, Ultracite or similar, treat each leaf as its own part. If `check` is a single opaque command, run that command as one part.
-- List changed files vs the merge-base (or vs `HEAD` for uncommitted-only). Use this for scoped lint/tests on the *initial* pass, and to decide whether the UI Smells stream runs.
+- List changed files vs the merge-base (or vs `HEAD` for uncommitted-only). Use this for scoped lint/tests on the _initial_ pass, and to decide whether the UI Smells stream runs.
 - Skip `bun install` (or npm/pnpm/yarn) when `node_modules` exists and the lockfile (`bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`) is unchanged vs `HEAD` and not dirty. Install once only when the lockfile changed or `node_modules` is missing.
 - **Install missing gate tools instead of skipping them.**
   - **Ultracite** (any JS/TS repo): if it is not set up, run `bunx ultracite init` with the repo's package manager and accept its Biome config.
@@ -65,12 +65,12 @@ Do this in the parent, in parallel with launching §1 — never as a serial prel
 
 In the **same turn**, start all of the following together (or only the stream named by `only:`):
 
-| # | Work | How |
-| --- | --- | --- |
-| A | Bugbot | Subagent `bugbot`, `description: Bugbot` |
-| B | Security review | Subagent `security-review`, `description: Security Review` |
-| C | Project check parts | Run **in the parent** as parallel Shell commands. Do **not** wrap them in a subagent, and do **not** also run `bun run check` if you are already running its parts. |
-| D | UI Smells review | Only when the diff touches `.tsx`, `.jsx`, `.vue`, `.svelte`, CSS (`.css`, `.scss`, Tailwind config) or user-facing copy. Subagent `generalPurpose`, `description: UI Smells` |
+| #   | Work                | How                                                                                                                                                                           |
+| --- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A   | Bugbot              | Subagent `bugbot`, `description: Bugbot`                                                                                                                                      |
+| B   | Security review     | Subagent `security-review`, `description: Security Review`                                                                                                                    |
+| C   | Project check parts | Run **in the parent** as parallel Shell commands. Do **not** wrap them in a subagent, and do **not** also run `bun run check` if you are already running its parts.           |
+| D   | UI Smells review    | Only when the diff touches `.tsx`, `.jsx`, `.vue`, `.svelte`, CSS (`.css`, `.scss`, Tailwind config) or user-facing copy. Subagent `generalPurpose`, `description: UI Smells` |
 
 Add `Known false positives: <.rc-ignore entries>` to each reviewer prompt's custom instructions when `.rc-ignore` exists.
 
@@ -120,8 +120,8 @@ Do **not** wait for all reviews and checks to finish before fixing. Do not fix i
 
 Keep a running, deduplicated issue list (table below). Append rows as each stream returns. The table is a progress report, not a stopping point.
 
-| # | Severity | Source | Origin | Location `file:line` | Issue |
-| --- | --- | --- | --- | --- | --- |
+| #   | Severity | Source | Origin | Location `file:line` | Issue |
+| --- | -------- | ------ | ------ | -------------------- | ----- |
 
 - **Source:** `Bugbot`, `Security`, `UI Smells`, `React Doctor` or `Ultracite` (combine sources when the same issue is reported twice).
 - **Origin:** `introduced` or `pre-existing`, by matching against the baseline (same file, rule and message; line numbers may shift). Review findings outside the diff are `pre-existing`. Until the baseline lands, mark `?`.
