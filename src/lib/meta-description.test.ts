@@ -20,7 +20,7 @@ const inRange = (value: string): void => {
 describe("fitMetaDescription", () => {
   it("keeps copy that is already in range", () => {
     const value =
-      "Web developer and writer in Brisbane. IT Operations Lead at Star Compass and Haddon Institute; also runs obambulo studio.";
+      "Self-taught Web Developer & Generalist in Brisbane. IT Operations Lead at Star Compass and Haddon Institute; also runs obambulo studio.";
     assert.equal(fitMetaDescription(value), value);
     inRange(value);
   });

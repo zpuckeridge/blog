@@ -31,7 +31,7 @@ export const GET: APIRoute = async () => {
 
   const body = `# ${personName}
 
-[${baseUrl}](${baseUrl}/) is the personal site of Zacchary Puckeridge, a web developer and writer in Brisbane, Australia. He is IT Operations Lead at Star Compass and Haddon Institute, and runs obambulo studio.
+[${baseUrl}](${baseUrl}/) is the personal site of Zacchary Puckeridge, a self-taught web developer and generalist in Brisbane, Australia. He is IT Operations Lead at Star Compass and Haddon Institute, and runs obambulo studio.
 
 ## Key pages
 

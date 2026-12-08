@@ -25,9 +25,9 @@ describe("formatPageTitle", () => {
     );
     assert.equal(
       formatPageTitle(
-        "Zacchary Puckeridge — Web developer and writer, Brisbane"
+        "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane"
       ),
-      "Zacchary Puckeridge — Web developer and writer, Brisbane"
+      "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane"
     );
   });
 });
@@ -36,9 +36,10 @@ describe("createPageMetadata", () => {
   it("uses the 1200 by 630 homepage card", () => {
     const meta = createPageMetadata({
       description:
-        "Web developer and writer in Brisbane. IT Operations Lead at Star Compass and Haddon Institute; also runs obambulo studio.",
+        "Self-taught Web Developer & Generalist in Brisbane. IT Operations Lead at Star Compass and Haddon Institute; also runs obambulo studio.",
       path: "/",
-      title: "Zacchary Puckeridge — Web developer and writer, Brisbane",
+      title:
+        "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane",
     });
     const image = Array.isArray(meta.openGraph?.images)
       ? meta.openGraph.images[0]
