@@ -120,8 +120,13 @@ export interface OauthStateRecord {
   redirectUri: string;
 }
 
+export interface KvWriteOptions {
+  /** Seconds until KV removes the key. Cloudflare requires at least 60. */
+  expirationTtl?: number;
+}
+
 export interface PlaylistSyncKv {
   delete: (key: string) => Promise<void>;
   get: (key: string) => Promise<string | null>;
-  put: (key: string, value: string) => Promise<void>;
+  put: (key: string, value: string, options?: KvWriteOptions) => Promise<void>;
 }

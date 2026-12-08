@@ -56,6 +56,18 @@ export const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 /** Overlapping runs wait until the previous sync releases the lock. */
 export const SYNC_LOCK_TTL_MS = 15 * 60 * 1000;
 
+/**
+ * KV `expirationTtl` for the lock, in seconds. Cloudflare's minimum is 60.
+ * A missed delete cannot block the next run after this.
+ */
+export const SYNC_LOCK_TTL_SECONDS = SYNC_LOCK_TTL_MS / 1000;
+
+/**
+ * Workers KV allows about one write to the same key each second. Puts and
+ * deletes share that limit.
+ */
+export const KV_SAME_KEY_WRITE_GAP_MS = 1000;
+
 /** Refresh the lock while a large playlist is still being mirrored. */
 export const SYNC_LOCK_HEARTBEAT_MS = 60 * 1000;
 

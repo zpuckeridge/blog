@@ -18,6 +18,7 @@ import {
   readPlaylistSyncSources,
 } from "@/lib/playlist-sync/config";
 import {
+  asRecord,
   isRetryableServiceError,
   isYoutubeQuotaError,
 } from "@/lib/playlist-sync/http";
@@ -43,9 +44,11 @@ import {
   selectPlaylistBatch,
 } from "@/lib/playlist-sync/library";
 import {
+  KV_SAME_KEY_WRITE_GAP_MS,
   PLAYLIST_MATCH_SAVE_EVERY,
   PLAYLIST_SYNC_BATCH_SIZE,
   SYNC_LOCK_HEARTBEAT_MS,
+  SYNC_LOCK_TTL_SECONDS,
   SYNC_RUN_BUDGET_MS,
   UNMATCHED_REPORT_LIMIT,
   YOUTUBE_SEARCH_DAILY_LIMIT,
@@ -162,7 +165,7 @@ const acquireLock = async (
   }
 
   const owner = createOauthState();
-  await kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }));
+  await writeLock(kv, owner, now);
   const verify = parseLock(await kv.get(LOCK_KEY));
   if (verify?.owner !== owner) {
     return null;
@@ -181,9 +184,18 @@ const renewLock = async (
     return false;
   }
 
-  await kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }));
+  await writeLock(kv, owner, now);
   return true;
 };
+
+const writeLock = (
+  kv: PlaylistSyncKv,
+  owner: string,
+  now: number
+): Promise<void> =>
+  kv.put(LOCK_KEY, JSON.stringify({ owner, startedAt: now }), {
+    expirationTtl: SYNC_LOCK_TTL_SECONDS,
+  });
 
 const heartbeatLock = async (bag: SyncBag, force = false): Promise<boolean> => {
   const now = bag.clock();
@@ -193,7 +205,7 @@ const heartbeatLock = async (bag: SyncBag, force = false): Promise<boolean> => {
 
   const renewed = await renewLock(bag.kv, bag.lockOwner, now);
   if (renewed) {
-    bag.lockRenewedAt = now;
+    bag.lockRenewedAt = bag.clock();
   }
 
   return renewed;
@@ -207,14 +219,135 @@ const continueRun = (bag: SyncBag): Promise<boolean> => {
   return heartbeatLock(bag);
 };
 
+const LOCK_DELETE_ATTEMPTS = 4;
+const LOCK_DELETE_MAX_DELAY_MS = 8000;
+
+const KV_DELETE_STATUS = /KV DELETE failed: (?<status>\d{3})\b/u;
+const RETRY_AFTER_VALUE = /Retry-After:\s*(?<value>\S+)/iu;
+
+interface LockReleaseTiming {
+  clock: () => number;
+  pause: (ms: number) => Promise<void>;
+  writtenAt: number;
+}
+
+const kvDeleteStatus = (error: unknown): number | null => {
+  if (!(error instanceof Error)) {
+    return null;
+  }
+
+  const status = KV_DELETE_STATUS.exec(error.message)?.groups?.status;
+  return status === undefined ? null : Number(status);
+};
+
+const isRetryableKvDelete = (error: unknown): boolean => {
+  const status = kvDeleteStatus(error);
+  return status === 429 || (status !== null && status >= 500);
+};
+
+const retryAfterField = (error: Error): string | null => {
+  const retryAfter = asRecord(error)?.retryAfter;
+  if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
+    return String(retryAfter);
+  }
+
+  if (typeof retryAfter !== "string") {
+    return null;
+  }
+
+  const trimmed = retryAfter.trim();
+  return trimmed.length > 0 ? trimmed : null;
+};
+
+/** Binding errors omit headers. Read Retry-After from the message or a field. */
+const retryAfterHeader = (error: Error): string | null =>
+  retryAfterField(error) ??
+  RETRY_AFTER_VALUE.exec(error.message)?.groups?.value ??
+  null;
+
+const retryAfterMs = (header: string, now: number): number | null => {
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+
+  const when = Date.parse(header);
+  if (!Number.isFinite(when)) {
+    return null;
+  }
+
+  return Math.max(0, when - now);
+};
+
+const lockDeleteDelayMs = (
+  error: Error,
+  attempt: number,
+  now: number
+): number => {
+  const header = retryAfterHeader(error);
+  const requested = header === null ? null : retryAfterMs(header, now);
+  const backoff = KV_SAME_KEY_WRITE_GAP_MS * 2 ** Math.min(attempt, 3);
+  const delay = requested === null ? backoff : requested;
+  return Math.min(
+    LOCK_DELETE_MAX_DELAY_MS,
+    Math.max(KV_SAME_KEY_WRITE_GAP_MS, delay)
+  );
+};
+
+const waitForLockWriteGap = async (
+  timing: LockReleaseTiming
+): Promise<void> => {
+  const remaining =
+    KV_SAME_KEY_WRITE_GAP_MS - (timing.clock() - timing.writtenAt);
+  if (remaining > 0) {
+    await timing.pause(remaining);
+  }
+};
+
+const warnLockRelease = (error: unknown): void => {
+  console.warn(
+    "Playlist sync lock release failed. The lock expires on its own.",
+    error instanceof Error ? error.message : "unknown"
+  );
+};
+
+const deleteLockKey = async (
+  kv: PlaylistSyncKv,
+  timing: LockReleaseTiming,
+  attempt = 0
+): Promise<void> => {
+  if (attempt === 0) {
+    await waitForLockWriteGap(timing);
+  }
+
+  try {
+    await kv.delete(LOCK_KEY);
+  } catch (error) {
+    const giveUp =
+      !(error instanceof Error) ||
+      !isRetryableKvDelete(error) ||
+      attempt >= LOCK_DELETE_ATTEMPTS - 1;
+    if (giveUp) {
+      warnLockRelease(error);
+      return;
+    }
+
+    await timing.pause(lockDeleteDelayMs(error, attempt, timing.clock()));
+    await deleteLockKey(kv, timing, attempt + 1);
+  }
+};
+
 const releaseLock = async (
   kv: PlaylistSyncKv,
-  owner: string
+  owner: string,
+  timing: LockReleaseTiming
 ): Promise<void> => {
   const existing = parseLock(await kv.get(LOCK_KEY));
-  if (existing?.owner === owner) {
-    await kv.delete(LOCK_KEY);
+  if (existing?.owner !== owner) {
+    return;
   }
+
+  await deleteLockKey(kv, timing);
 };
 
 const persistQuota = (bag: SyncBag): Promise<void> =>
@@ -1112,6 +1245,10 @@ const runLockedSync = async (
   configured: ReturnType<typeof readPlaylistSyncSources>,
   options?: SyncPlaylistsOptions
 ): Promise<PlaylistSyncReport> => {
+  const clock = options?.clock ?? ((): number => Date.now());
+  const pause = options?.pause ?? pauseFor;
+  const lockAcquiredAt = clock();
+  let bag: SyncBag | null = null;
   let invalidSources = [...configured.invalid];
   const playlists: PlaylistSyncResult[] = [];
   try {
@@ -1153,19 +1290,18 @@ const runLockedSync = async (
     }
 
     const quotaDay = youtubeQuotaDay(now);
-    const clock = options?.clock ?? ((): number => Date.now());
-    const bag: SyncBag = {
+    bag = {
       clock,
       deadlineMs:
         options?.deadlineMs ?? Math.max(now, clock()) + SYNC_RUN_BUDGET_MS,
       developerToken,
       kv,
       lockOwner,
-      lockRenewedAt: clock(),
+      lockRenewedAt: lockAcquiredAt,
       memory: new Map(),
       musicUserToken: userToken,
       now,
-      pause: options?.pause ?? pauseFor,
+      pause,
       quota: quotaForDay(parseQuota(quotaRaw), quotaDay),
       quotaDay,
       targets: parseTargets(targetsRaw),
@@ -1203,7 +1339,15 @@ const runLockedSync = async (
     await kv.put(LAST_RESULT_KEY, JSON.stringify(report));
     return report;
   } finally {
-    await releaseLock(kv, lockOwner);
+    try {
+      await releaseLock(kv, lockOwner, {
+        clock,
+        pause,
+        writtenAt: bag?.lockRenewedAt ?? lockAcquiredAt,
+      });
+    } catch (error) {
+      warnLockRelease(error);
+    }
   }
 };
 

@@ -18,6 +18,7 @@ import {
   YOUTUBE_REFRESH_KEY,
 } from "@/lib/playlist-sync/kv";
 import { playlistSlugFromAppleId } from "@/lib/playlist-sync/library";
+import { SYNC_LOCK_TTL_SECONDS } from "@/lib/playlist-sync/limits";
 import { resolveServiceTrack } from "@/lib/playlist-sync/resolve-match";
 import {
   nextPlaylistSyncRun,
@@ -28,7 +29,11 @@ import {
   syncPlaylists,
   writeSyncProgress,
 } from "@/lib/playlist-sync/sync";
-import type { PlaylistSyncKv, SourceTrack } from "@/lib/playlist-sync/types";
+import type {
+  KvWriteOptions,
+  PlaylistSyncKv,
+  SourceTrack,
+} from "@/lib/playlist-sync/types";
 
 const memoryKv = (): PlaylistSyncKv => {
   const store = new Map<string, string>();
@@ -502,6 +507,74 @@ const seedRetry = async (
   return { env: await appleSigningEnv(), kv, slug };
 };
 
+const kvDeleteError = (retryAfter?: string): Error => {
+  const error = new Error("KV DELETE failed: 429 Too Many Requests");
+  if (retryAfter !== undefined) {
+    Object.assign(error, { retryAfter });
+  }
+
+  return error;
+};
+
+const captureConsole = (): {
+  errors: string[];
+  restore: () => void;
+  warnings: string[];
+} => {
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const originalWarn = console.warn;
+  const originalError = console.error;
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(" "));
+  };
+  console.error = (...args: unknown[]) => {
+    errors.push(args.map(String).join(" "));
+  };
+
+  return {
+    errors,
+    restore: () => {
+      console.warn = originalWarn;
+      console.error = originalError;
+    },
+    warnings,
+  };
+};
+
+const lockReleaseKv = (
+  onLockDelete: (base: PlaylistSyncKv) => Promise<void>,
+  get?: (key: string, base: PlaylistSyncKv) => Promise<string | null>
+): {
+  kv: PlaylistSyncKv;
+  lockDeletes: () => number;
+  puts: KvWriteOptions[];
+} => {
+  const base = memoryKv();
+  const puts: KvWriteOptions[] = [];
+  let lockDeletes = 0;
+  const kv: PlaylistSyncKv = {
+    delete: (key) => {
+      if (key !== LOCK_KEY) {
+        return base.delete(key);
+      }
+
+      lockDeletes += 1;
+      return onLockDelete(base);
+    },
+    get: (key) => (get ? get(key, base) : base.get(key)),
+    put: (key, value, options) => {
+      if (key === LOCK_KEY) {
+        puts.push(options ?? {});
+      }
+
+      return base.put(key, value);
+    },
+  };
+
+  return { kv, lockDeletes: () => lockDeletes, puts };
+};
+
 const songPage = (id: string, next: string | null): unknown => ({
   data: [
     {
@@ -516,6 +589,139 @@ const songPage = (id: string, next: string | null): unknown => ({
     },
   ],
   next,
+});
+
+const recordWait =
+  (waits: number[]) =>
+  (ms: number): Promise<void> => {
+    waits.push(ms);
+    return Promise.resolve();
+  };
+
+describe("lock release", () => {
+  const now = 1_700_000_000_000;
+
+  it("deletes the lock after spacing it from the last write", async () => {
+    const waits: number[] = [];
+    const logs = captureConsole();
+    const { kv, lockDeletes, puts } = lockReleaseKv((base) =>
+      base.delete(LOCK_KEY)
+    );
+
+    try {
+      const report = await syncPlaylists(kv, {}, now, undefined, {
+        clock: () => now,
+        pause: recordWait(waits),
+      });
+      assert.equal(report.lockSkipped, false);
+      assert.equal(await kv.get(LOCK_KEY), null);
+      assert.equal(lockDeletes(), 1);
+      assert.deepEqual(waits, [1000]);
+      assert.equal(puts[0]?.expirationTtl, SYNC_LOCK_TTL_SECONDS);
+      assert.equal(logs.warnings.length, 0);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("retries a KV delete 429 and then releases the lock", async () => {
+    const waits: number[] = [];
+    const logs = captureConsole();
+    let failed = false;
+    const { kv, lockDeletes, puts } = lockReleaseKv((base) => {
+      if (!failed) {
+        failed = true;
+        return Promise.reject(kvDeleteError("2"));
+      }
+
+      return base.delete(LOCK_KEY);
+    });
+
+    try {
+      const report = await syncPlaylists(kv, {}, now, undefined, {
+        clock: () => now,
+        pause: recordWait(waits),
+      });
+      assert.equal(report.lockSkipped, false);
+      assert.equal(
+        report.invalidSources.some((item) => item.includes("KV DELETE")),
+        false
+      );
+      assert.equal(await kv.get(LOCK_KEY), null);
+      assert.equal(lockDeletes(), 2);
+      assert.deepEqual(waits, [1000, 2000]);
+      assert.equal(puts[0]?.expirationTtl, SYNC_LOCK_TTL_SECONDS);
+      assert.equal(logs.warnings.length, 0);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("warns and keeps going when KV delete stays rate limited", async () => {
+    const waits: number[] = [];
+    const logs = captureConsole();
+    const { kv, lockDeletes, puts } = lockReleaseKv(() =>
+      Promise.reject(kvDeleteError())
+    );
+
+    try {
+      const report = await syncPlaylists(kv, {}, now, undefined, {
+        clock: () => now,
+        pause: recordWait(waits),
+      });
+      assert.equal(report.lockSkipped, false);
+      assert.equal(
+        report.invalidSources.some((item) => item.includes("KV DELETE")),
+        false
+      );
+      assert.notEqual(await kv.get(LOCK_KEY), null);
+      assert.equal(lockDeletes(), 4);
+      assert.deepEqual(waits, [1000, 1000, 2000, 4000]);
+      assert.equal(puts[0]?.expirationTtl, SYNC_LOCK_TTL_SECONDS);
+      assert.equal(logs.warnings.length, 1);
+      assert.equal(logs.warnings[0]?.includes("expires on its own"), true);
+      assert.equal(logs.warnings[0]?.includes("429"), true);
+    } finally {
+      logs.restore();
+    }
+  });
+
+  it("still reports a sync failure when lock release is rate limited", async () => {
+    const waits: number[] = [];
+    const logs = captureConsole();
+    const { kv } = lockReleaseKv(
+      () => Promise.reject(kvDeleteError()),
+      (key, base) => {
+        if (key === QUOTA_KEY) {
+          return Promise.reject(new Error("quota store unavailable"));
+        }
+
+        return base.get(key);
+      }
+    );
+
+    try {
+      const report = await syncPlaylists(kv, {}, now, undefined, {
+        clock: () => now,
+        pause: recordWait(waits),
+      });
+      assert.equal(
+        report.invalidSources.includes("quota store unavailable"),
+        true
+      );
+      assert.equal(
+        report.invalidSources.some((item) => item.includes("KV DELETE")),
+        false
+      );
+      assert.equal(
+        logs.errors.some((line) => line.includes("quota store")),
+        true
+      );
+      assert.equal(logs.warnings.length, 1);
+    } finally {
+      logs.restore();
+    }
+  });
 });
 
 describe("manual runs", () => {
