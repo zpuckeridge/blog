@@ -1,0 +1,196 @@
+---
+name: rc
+description: >-
+  Kick off Bugbot, security review, a ui-smells review (when UI changed) and
+  project checks together, split check parts and run them concurrently,
+  start fixes as findings arrive (up to 8 disjoint-file subagents), one
+  parallel verification pass, pre-commit safety checks, then commit and
+  push. Installs missing gate tools. Always fix, commit and push; the user
+  never needs to ask. Use for /rc or pre-merge cleanup. /review-and-check is
+  an alias for this skill.
+disable-model-invocation: true
+---
+
+# rc (review + check)
+
+**Default behaviour: always fix all issues, then commit and push. The user never needs to ask for this.**
+
+Do not stop after listing issues. Do not ask for confirmation before fixing, committing or pushing. Fix every finding; skip one only when you state a reason (for example a proven false positive). Then verify, commit and push the current branch.
+
+Run on the **active workspace repo root**. Do not delay launching Bugbot or security review while you inspect the repo.
+
+**Diff default:** `branch changes` (merge-base with the repo default branch: committed, staged and unstaged). Use `uncommitted changes` only when the user asks to review dirty/local work only. `full` reviews the whole repo (see Arguments).
+
+**Hard gate:** never finish, commit or push until **all** of these hold on the current tree:
+
+1. `bun run check` exits **0** (or every part of that script, run concurrently, exits 0 — same work, no extra serial rerun).
+2. **React Doctor** score is **100%** (React repos only; see §0).
+3. **Ultracite** reports **zero errors and zero warnings**. Warnings are failures.
+4. No open Bugbot, security or UI Smells finding remains (fixed, or shown to be a false positive with evidence).
+5. The §4 pre-commit safety checks pass.
+
+The gate covers the **whole tree**, including issues that already existed at the merge-base. Anything less is failure. Do not accept "mostly green". Passing the gate and then stopping before commit and push is also failure, unless `$ARGUMENTS` says `no commit`.
+
+Go fast without weakening the gate: run independent work in parallel, start fixing as soon as a finding arrives, do not repeat a check that already passed unless a later fix could have broken it, and do not wait on remote CI.
+
+## Arguments
+
+Read `$ARGUMENTS` before §0. Combine freely.
+
+| Option | Effect |
+| --- | --- |
+| `no commit` (or `skip commit`) | Fix and verify, but do not commit or push. |
+| `no push` | Commit as normal, but do not push. |
+| `only:<stream>` | Run just that stream plus the gate parts it implies, and still fix. Streams: `bugbot`, `security`, `ui`, `checks`. `only:ui` implies Ultracite and React Doctor; `only:checks` runs the project check parts only. §4 safety still runs. |
+| `full` | Review the whole repo, not the branch diff: reviewers get the full repository, checks run full scope from the first pass, and there is no baseline split. |
+
+Anything else in `$ARGUMENTS` is extra instructions (scope, areas to skip).
+
+## 0. Prepare in the parent (same turn as §1)
+
+Do this in the parent, in parallel with launching §1 — never as a serial prelude that blocks reviews.
+
+- Read `package.json` scripts. If `scripts.check` is a chain of lint, typecheck, test, build, React Doctor, Ultracite or similar, treat each leaf as its own part. If `check` is a single opaque command, run that command as one part.
+- List changed files vs the merge-base (or vs `HEAD` for uncommitted-only). Use this for scoped lint/tests on the *initial* pass, and to decide whether the UI Smells stream runs.
+- Skip `bun install` (or npm/pnpm/yarn) when `node_modules` exists and the lockfile (`bun.lock`, `bun.lockb`, `package-lock.json`, `pnpm-lock.yaml`, or `yarn.lock`) is unchanged vs `HEAD` and not dirty. Install once only when the lockfile changed or `node_modules` is missing.
+- **Install missing gate tools instead of skipping them.**
+  - **Ultracite** (any JS/TS repo): if it is not set up, run `bunx ultracite init` with the repo's package manager and accept its Biome config.
+  - **React Doctor** (only when `react` is a dependency): if it is not present, add `react-doctor` as a dev dependency. In a repo without React, React Doctor is not part of the gate; say so in the recap.
+  - Add or extend `scripts.check` so it runs Ultracite and, in React repos, React Doctor. If there is no `check` script, create one from the repo's existing lint, typecheck, test and build scripts plus these tools.
+  - Start the C parts for these tools once the install finishes. The install changes get their own commit in §4 (e.g. `build(rc): add ultracite and react doctor`).
+- **`.rc-ignore`:** if the repo root has one, read it. Each entry is one known false positive: source, location or pattern, and reason. Pass it to every reviewer and use it in triage, so listed findings are dropped without re-investigating.
+- **Baseline:** unless `full`, create a detached worktree of the merge-base (`git worktree add --detach <tmp> <merge-base>`) and run the check parts there cheaply (reuse `node_modules` by symlink when the lockfile matches, otherwise install in the background). Run this alongside §1, never blocking it. Record each baseline error and warning by file, rule and message. Remove the worktree when done. If the baseline cannot run, say so and treat every issue as introduced.
+
+## 1. Kick off everything at once
+
+In the **same turn**, start all of the following together (or only the stream named by `only:`):
+
+| # | Work | How |
+| --- | --- | --- |
+| A | Bugbot | Subagent `bugbot`, `description: Bugbot` |
+| B | Security review | Subagent `security-review`, `description: Security Review` |
+| C | Project check parts | Run **in the parent** as parallel Shell commands. Do **not** wrap them in a subagent, and do **not** also run `bun run check` if you are already running its parts. |
+| D | UI Smells review | Only when the diff touches `.tsx`, `.jsx`, `.vue`, `.svelte`, CSS (`.css`, `.scss`, Tailwind config) or user-facing copy. Subagent `generalPurpose`, `description: UI Smells` |
+
+Add `Known false positives: <.rc-ignore entries>` to each reviewer prompt's custom instructions when `.rc-ignore` exists.
+
+**A. Bugbot prompt:**
+
+```
+Full Repository Path: <absolute workspace path>
+Diff: branch changes | uncommitted changes
+Base Branch: <optional>
+Change Description: <optional>
+Custom Instructions: <optional>
+```
+
+**B. Security review prompt:**
+
+```
+Full Repository Path: <absolute workspace path>
+Diff: branch changes | uncommitted changes
+Custom Instructions: <optional>
+```
+
+**C. Project checks** — run each identified part concurrently:
+
+- **Lint / Ultracite:** on the initial pass, pass the changed-file list when the tool supports it. Otherwise run the full lint.
+- **Typecheck:** prefer incremental mode (`tsc --incremental`, existing `tsbuildinfo`, or the repo's typecheck script as written if it is already incremental). Do not replace a project typecheck with ad-hoc per-file `tsc`.
+- **Tests:** on the initial pass, use the runner's changed-only / impacted mode, or the changed test files, when the tool supports it.
+- **Build / React Doctor / anything else in `check`:** run as their own parallel commands.
+- Capture full stdout/stderr, exit codes, React Doctor score, and every Ultracite error/warning as `path:line — rule — message`.
+
+**D. UI Smells prompt:**
+
+```
+Full Repository Path: <absolute workspace path>
+Diff: branch changes | uncommitted changes
+Task: Review the changed UI files and user-facing copy with the ui-smells skill
+(skills/ui-smells/SKILL.md, or ~/.cursor/skills/ui-smells/SKILL.md). Read the
+repo's design system first; it overrides the smells. Report findings in that
+skill's review format (location, smell, why, fix; must fix then should fix).
+Do not change code.
+```
+
+If `bun` is missing, say so and the workflow stops at the gate (do not invent a substitute unless the user names one). If Bugbot, security review or UI Smells fails, retry it **once**; if it still fails, say so and do not claim a clean pass.
+
+## 2. Fix as findings arrive
+
+Do **not** wait for all reviews and checks to finish before fixing. Do not fix in the parent, except a single trivial one-line fix in one file.
+
+Keep a running, deduplicated issue list (table below). Append rows as each stream returns. The table is a progress report, not a stopping point.
+
+| # | Severity | Source | Origin | Location `file:line` | Issue |
+| --- | --- | --- | --- | --- | --- |
+
+- **Source:** `Bugbot`, `Security`, `UI Smells`, `React Doctor` or `Ultracite` (combine sources when the same issue is reported twice).
+- **Origin:** `introduced` or `pre-existing`, by matching against the baseline (same file, rule and message; line numbers may shift). Review findings outside the diff are `pre-existing`. Until the baseline lands, mark `?`.
+- Every Ultracite warning and every failing React Doctor check is its own row.
+- Drop findings that match `.rc-ignore`.
+
+As soon as a stream reports issues:
+
+- Dispatch fix subagents immediately for issues whose files are not already in flight. **Introduced issues go first; then fix pre-existing ones**, since the gate needs a clean tree.
+- Batch by file or subsystem. **Two fixers running together must never touch the same file.** Queue a finding if its file is already being edited; start it when that file is free.
+- Launch with `subagent_type: "generalPurpose"`, **at most 8 in parallel**. If there are more disjoint batches, wait for a slot, then launch the next.
+- Prompt shape:
+
+  ```
+  Full Repository Path: <absolute path>
+  Task: Fix the following issues. Match repo conventions. Do not commit or push.
+  Scope: larger refactors are fine, including outside the original diff, as long
+  as the app's function and behaviour do not change. If a fix would change
+  user-visible behaviour, an API contract or a data shape, do not apply it;
+  report it instead.
+  Tests: for each confirmed Bugbot bug, add one small test that would have
+  caught it, using the repo's existing test runner. If the repo has no test
+  setup, say so and skip.
+  Gate: the result must keep React Doctor at 100% and Ultracite at zero errors and zero warnings.
+
+  Issues:
+  - [#] [Severity] [Source] [Origin] path:line: description
+
+  When done: list what you changed (file + one line each) and any tests added.
+  If an issue is a false positive, say why and what you verified instead of
+  changing code. If a fix was withheld for changing behaviour, say what it
+  would change.
+  ```
+
+- Parent skims the diffs and marks each row fixed, false positive or withheld (behaviour change, reported in §5).
+- Fix every listed issue. Skip one only with a stated reason (a proven false positive with evidence, a withheld behaviour change, or a one-line why it is out of scope).
+- **Proven false positive:** append it to `.rc-ignore` (create the file if needed) as `<source> | <location or pattern> | <reason and evidence>`. It is committed with the fixes.
+
+## 3. One final verification pass
+
+When the current fix wave is done **and** every stream has reported in, run **one** verification pass: Bugbot, security review, UI Smells (if UI files changed), and **all** project check parts, **in parallel**, in the same turn.
+
+- Final project checks are **full** scope (the same work as `bun run check`), not changed-file-only. Incremental typecheck caches are fine. Do not run `bun run check` as a serial extra if the parts already cover it.
+- If everything is green, go straight to §4.
+- If anything fails, fix it under the §2 rules, then **re-run only the checks that failed**, plus any other check whose scope includes a file just edited. Do not re-run an already-green Bugbot, security or UI Smells review unless a just-applied fix could reasonably have introduced a new issue there (for example a behaviour or auth change). Do not repeat a long serial loop of every check.
+- If the **same** errors remain after **two** fix-and-verify passes, stop: report them verbatim and state that `/rc` did **not** pass. Do **not** commit or push in that case.
+
+## 4. Commit and push
+
+This step is the default. Do not ask whether to commit or push. Only skip it when the hard gate failed, or when `$ARGUMENTS` says `no commit`. With `no push`, commit but do not push.
+
+Only after the hard gate passes:
+
+1. Review `git status` and `git diff`, then stage.
+2. **Pre-commit safety** on the staged diff. Run these in parallel; any failure is a gate failure (fix it, then re-run only the failed check):
+   - **Secrets:** `gitleaks protect --staged` (or `gitleaks git --staged` on v8.19+). If gitleaks is missing, install it; if that fails, fall back to a pattern scan of the staged diff for keys, tokens, private keys and connection strings. Never print a matched secret; report file and line only.
+   - **Blocked files:** unstage and refuse `.env*` (except `.env.example`), `OAK-*.md` report files in the repo root, and binaries over 5 MB.
+   - **Dependencies:** if the lockfile changed, run `bun audit` (or `npm audit`, `pnpm audit`, `yarn npm audit`). Fix every high or critical vulnerability, then re-run the affected checks.
+3. Commit in **sensible grouped conventional commits** of the form `type(scope): description` (e.g. `fix(auth): …`, `fix(ui): …`). Group by concern rather than one commit per file or one giant commit. Gate tool installs from §0 go in their own `build(rc): …` commit. Regression tests go with the fix they cover. `.rc-ignore` changes go with the fixes. Never use a blanket `chore` message that hides the real change. Never commit secrets or unrelated files.
+4. Push the current branch (`git push`, or `git push -u origin HEAD` if it has no upstream). **Never force-push.** Never push straight to `main` or `master` if the repo protects that branch; in that case push a new branch and report the branch name. If the current branch is already a non-protected branch, push it.
+5. **Do not wait for remote CI.** Push and go to §5. Report the branch; do not poll checks, Actions or a PR status.
+
+## 5. Close
+
+One short recap:
+
+- **Issues:** total found, fixed, false positives and withheld, by source (`Bugbot`, `Security`, `UI Smells`, `React Doctor`, `Ultracite`), split into **introduced** and **pre-existing** counts. List any withheld behaviour-changing fixes in one line each.
+- **Gate:** React Doctor % (or "not a React repo"), Ultracite errors/warnings, `bun run check` (or its parallel parts) exit code, and any gate tools installed. **Pass** only if all hold.
+- **Pre-commit safety:** secrets scan (tool used, result), blocked files, dependency audit (run or skipped, vulnerabilities fixed).
+- **Regression tests:** tests added, one line each, or "no test setup in this repo".
+- **`.rc-ignore`:** entries added.
+- **Commits:** list of commit subjects and the pushed branch (or "not pushed: `no push`").
