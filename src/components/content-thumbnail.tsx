@@ -7,18 +7,15 @@ interface ContentThumbnailProps {
   assetId: string;
 }
 
+/** Same height as the two-line detail chips. Width follows the picture. */
 const ContentThumbnail = ({ alt, assetId }: ContentThumbnailProps) => (
-  <div className="relative h-12 w-7 min-w-7 shrink-0 overflow-hidden">
-    <ImageZoom className="size-full">
+  <div className="inline-block h-12 shrink-0">
+    <ImageZoom className="h-full w-auto" intrinsic>
       <SiteImage
         alt={alt}
-        className="size-full object-contain shadow"
-        height={150}
-        src={directusAssetUrl(assetId, {
-          height: 225,
-          width: 150,
-        })}
-        width={150}
+        className="block h-full w-auto shadow"
+        height={96}
+        src={directusAssetUrl(assetId, { height: 96 })}
         zoomSrc={directusAssetZoomUrl(assetId)}
       />
     </ImageZoom>

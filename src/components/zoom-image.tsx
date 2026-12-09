@@ -16,6 +16,8 @@ interface ImageZoomProps {
   backdropClassName?: string;
   children: ReactNode;
   className?: string;
+  /** Parent sets the height. The slot's width follows the image. */
+  intrinsic?: boolean;
   isDisabled?: boolean;
   onZoomChange?: (
     zoomed: boolean,
@@ -73,6 +75,7 @@ const ImageZoomSlot = ({
   className,
   handleSlotClick,
   imageAlt,
+  intrinsic,
   isDisabled,
   lockedBox,
   prefetchZoomSrc,
@@ -84,6 +87,7 @@ const ImageZoomSlot = ({
   className?: string;
   handleSlotClick: (event: React.MouseEvent<HTMLElement>) => void;
   imageAlt: string;
+  intrinsic: boolean;
   isDisabled: boolean;
   lockedBox: { height: number; width: number } | null;
   prefetchZoomSrc: () => void;
@@ -93,7 +97,11 @@ const ImageZoomSlot = ({
   const Inner = wrapElement;
   let slotSizeClass: string | null = null;
   if (!lockedBox) {
-    slotSizeClass = aspectVideo ? "aspect-video w-full" : "size-full";
+    if (intrinsic) {
+      slotSizeClass = "h-full w-auto";
+    } else {
+      slotSizeClass = aspectVideo ? "aspect-video w-full" : "size-full";
+    }
   }
 
   const slotClassName = cn(
@@ -115,7 +123,8 @@ const ImageZoomSlot = ({
   const inner = (
     <Inner
       className={cn(
-        "block size-full min-h-0 [&_img]:cursor-zoom-in",
+        "block min-h-0 [&_img]:cursor-zoom-in",
+        intrinsic ? "h-full w-auto" : "size-full",
         className
       )}
     >
@@ -337,6 +346,7 @@ export const ImageZoom = ({
   backdropClassName,
   children,
   className,
+  intrinsic = false,
   isDisabled = false,
   onZoomChange,
   wrapElement = "div",
@@ -368,6 +378,7 @@ export const ImageZoom = ({
         className={className}
         handleSlotClick={handleSlotClick}
         imageAlt={imageAlt}
+        intrinsic={intrinsic}
         isDisabled={isDisabled}
         lockedBox={lockedBox}
         prefetchZoomSrc={prefetchZoomSrc}

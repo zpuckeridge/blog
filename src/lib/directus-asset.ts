@@ -57,8 +57,17 @@ export const directusAssetUrl = (
   assetId: string,
   options: DirectusAssetOptions = {}
 ): string => {
-  const { fit, format = "webp", height, quality = 80, width = 300 } = options;
-  return withParams(assetId, { fit, format, height, quality, width });
+  const { fit, format = "webp", height, quality = 80, width } = options;
+  // Width-only callers still get the 300 default. A height on its own keeps
+  // the file's aspect ratio instead of cropping to that default width.
+  const resolvedWidth = width ?? (height === undefined ? 300 : undefined);
+  return withParams(assetId, {
+    fit,
+    format,
+    height,
+    quality,
+    width: resolvedWidth,
+  });
 };
 
 export const CONTENT_IMAGE_WIDTHS = [640, 960, 1280] as const;
