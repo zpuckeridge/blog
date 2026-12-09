@@ -1,0 +1,25 @@
+---
+import EventsPage from "@/components/events-page";
+import Layout from "@/layouts/layout.astro";
+import { getEvents } from "@/lib/directus-content";
+import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
+
+const events = await getEvents();
+
+const pageMeta = createPageMetadata({
+  description:
+    "Concerts, conferences and other events I'm going to or have been to.",
+  path: "/about/events",
+  title: "Events",
+});
+
+const fullTitle = formatPageTitle("Events");
+---
+
+<Layout
+  canonicalUrl={pageMeta.alternates?.canonical}
+  fullTitle={fullTitle}
+  meta={pageMeta}
+>
+  <EventsPage client:idle events={events} />
+</Layout>

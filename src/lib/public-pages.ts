@@ -82,6 +82,13 @@ export const sitePages: SitePage[] = [
     sitemap: true,
   },
   {
+    href: "/about/events",
+    jsonLd: true,
+    label: "Events",
+    llms: true,
+    sitemap: true,
+  },
+  {
     href: "/about/credits",
     jsonLd: true,
     label: "Credits",
