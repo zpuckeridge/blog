@@ -243,40 +243,6 @@ describe("applyRhythmWrite", () => {
     }
     assert.equal(asText.store.days["2026-11-12"]?.weightKg, 78.4);
 
-    const added = applyRhythmWrite(
-      result.store,
-      { date: "2026-11-13", supplement: "Creatine" },
-      now
-    );
-    assert.equal(added.ok, true);
-    if (!added.ok) {
-      return;
-    }
-    const again = applyRhythmWrite(
-      added.store,
-      { date: "2026-11-13", supplement: "creatine" },
-      now
-    );
-    assert.equal(again.ok, true);
-    if (!again.ok) {
-      return;
-    }
-    assert.deepEqual(again.store.days["2026-11-13"]?.supplements, ["Creatine"]);
-
-    const listed = applyRhythmWrite(
-      again.store,
-      { date: "2026-11-13", supplements: ["Creatine", "Vitamin D"] },
-      now
-    );
-    assert.equal(listed.ok, true);
-    if (!listed.ok) {
-      return;
-    }
-    assert.deepEqual(listed.store.days["2026-11-13"]?.supplements, [
-      "Creatine",
-      "Vitamin D",
-    ]);
-
     const rejected = applyRhythmWrite(
       emptyRhythmStore(),
       { date: "2026-11-13", mood: 6 },

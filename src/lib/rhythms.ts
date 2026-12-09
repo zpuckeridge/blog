@@ -16,8 +16,6 @@ const ADD_COFFEES_MAX = 10;
 const READ_MINUTES_MAX = 24 * 60;
 const WEIGHT_MIN_KG = 30;
 const WEIGHT_MAX_KG = 250;
-const SUPPLEMENT_MAX = 8;
-const SUPPLEMENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} .'+-]{0,39}$/u;
 
 const ISO_DATE = /^(?<year>\d{4})-(?<month>\d{2})-(?<day>\d{2})$/u;
 const INTEGER_TEXT = /^-?\d+$/u;
@@ -50,8 +48,6 @@ export interface RhythmDay {
   /** Whether you smoked that day. */
   smoked?: boolean;
   steps?: number;
-  /** Names taken that day. An empty list means you took none. */
-  supplements?: string[];
   wokeAt?: string;
   waterMl?: number;
   /** Kilograms, to one decimal place. */
@@ -101,8 +97,6 @@ interface RhythmCommand {
   readMinutes?: number | null;
   smoked?: boolean | null;
   steps?: number | null;
-  supplement?: string;
-  supplements?: string[] | null;
   wokeAt?: string | null;
   waterMl?: number | null;
   weightKg?: number | null;
@@ -547,77 +541,6 @@ const parseNotes = (
   );
 };
 
-const normalizeSupplement = (value: unknown): string | null => {
-  if (typeof value !== "string") {
-    return null;
-  }
-
-  const name = value.trim().replaceAll(/\s+/gu, " ");
-  if (!SUPPLEMENT_NAME.test(name)) {
-    return null;
-  }
-
-  return name;
-};
-
-const readSupplementList = (
-  value: unknown
-): { error: string } | { names: string[] } => {
-  if (!Array.isArray(value)) {
-    return { error: "Invalid supplements" };
-  }
-  if (value.length > SUPPLEMENT_MAX) {
-    return { error: "Too many supplements" };
-  }
-
-  const names: string[] = [];
-  for (const item of value) {
-    const name = normalizeSupplement(item);
-    if (!name) {
-      return { error: "Invalid supplement" };
-    }
-    const already = names.some(
-      (existing) => existing.toLowerCase() === name.toLowerCase()
-    );
-    if (!already) {
-      names.push(name);
-    }
-  }
-
-  return { names };
-};
-
-const parseSupplements = (
-  body: Record<string, unknown>,
-  command: RhythmCommand
-): { error: string } | undefined => {
-  if (Object.hasOwn(body, "supplement") && Object.hasOwn(body, "supplements")) {
-    return { error: "Send supplement or supplements, not both" };
-  }
-
-  if (Object.hasOwn(body, "supplements")) {
-    if (body.supplements === null) {
-      command.supplements = null;
-    } else {
-      const list = readSupplementList(body.supplements);
-      if ("error" in list) {
-        return list;
-      }
-      command.supplements = list.names;
-    }
-  }
-
-  if (Object.hasOwn(body, "supplement")) {
-    const name = normalizeSupplement(body.supplement);
-    if (!name) {
-      return { error: "Invalid supplement" };
-    }
-    command.supplement = name;
-  }
-
-  return undefined;
-};
-
 const parseIdempotency = (
   body: Record<string, unknown>,
   command: RhythmCommand,
@@ -676,7 +599,6 @@ const parseCommand = (
     parseSleepTimes(body, command, nowMs) ??
     parseMealInput(body, command) ??
     parseNotes(body, command) ??
-    parseSupplements(body, command) ??
     parseIdempotency(body, command, headerKey);
 
   if (invalid) {
@@ -850,10 +772,6 @@ const sanitizeJournal = (
   if (typeof value.hungOutOnline === "boolean") {
     day.hungOutOnline = value.hungOutOnline;
   }
-  const supplements = readSupplementList(value.supplements);
-  if (!("error" in supplements)) {
-    day.supplements = supplements.names;
-  }
 };
 
 const sanitizeDay = (value: unknown): RhythmDay | null => {
@@ -949,38 +867,6 @@ const ensureDay = (store: RhythmStore, isoDate: string): RhythmDay => {
   const existing = store.days[isoDate] ?? emptyDay();
   store.days[isoDate] = existing;
   return existing;
-};
-
-const supplementNamesMatch = (left: string, right: string): boolean =>
-  left.toLowerCase() === right.toLowerCase();
-
-const applySupplements = (
-  day: RhythmDay,
-  command: RhythmCommand
-): { error: string } | undefined => {
-  if (command.supplements !== undefined) {
-    day.supplements =
-      command.supplements === null ? undefined : [...command.supplements];
-  }
-
-  if (!command.supplement) {
-    return undefined;
-  }
-
-  const names = [...(day.supplements ?? [])];
-  const already = names.some((name) =>
-    supplementNamesMatch(name, command.supplement ?? "")
-  );
-  if (already) {
-    return undefined;
-  }
-  if (names.length >= SUPPLEMENT_MAX) {
-    return { error: "Too many supplements" };
-  }
-
-  names.push(command.supplement);
-  day.supplements = names;
-  return undefined;
 };
 
 const applyJournal = (day: RhythmDay, command: RhythmCommand): void => {
@@ -1080,10 +966,6 @@ export const applyRhythmWrite = (
   applyNumber(day, "waterMl", command.waterMl);
   applyNumber(day, "coffees", command.coffees);
   applyJournal(day, command);
-  const supplements = applySupplements(day, command);
-  if (supplements) {
-    return { error: supplements.error, ok: false };
-  }
   const increments = applyIncrements(day, command);
   if (increments) {
     return { error: increments.error, ok: false };

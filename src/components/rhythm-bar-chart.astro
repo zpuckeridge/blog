@@ -4,7 +4,7 @@ import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
 import type { RhythmBarChart } from "@/lib/rhythm-charts";
 
 interface LegendItem {
-  kind: "average" | "bar" | "compare" | "creatine" | "healthy" | "inPerson" | "line" | "online" | "other" | "unhealthy";
+  kind: "average" | "bar" | "compare" | "healthy" | "inPerson" | "line" | "online" | "other" | "unhealthy";
   label: string;
 }
 
@@ -125,8 +125,7 @@ if (chart.mark === "area") {
   flushArea();
 }
 
-const splitStack =
-  chart.stackPalette === "people" || chart.stackPalette === "supplements";
+const splitStack = chart.stackPalette === "people";
 const placeStack = chart.stackPalette === "place";
 let bottomFill = "fill-foreground/75";
 if (placeStack) {
@@ -157,7 +156,6 @@ const visibleLegend = legend.filter((item) => {
   if (
     item.kind === "inPerson" ||
     item.kind === "online" ||
-    item.kind === "creatine" ||
     item.kind === "other"
   ) {
     return showStack;
@@ -328,7 +326,6 @@ const described = chart.headline
                 item.kind === "bar" && "bg-foreground/30",
                 item.kind === "healthy" &&
                   (placeStack ? "bg-foreground/30" : "bg-foreground/75"),
-                item.kind === "creatine" && "bg-foreground/70",
                 item.kind === "inPerson" && "bg-foreground/70",
                 item.kind === "online" && "bg-chart-2",
                 item.kind === "other" && "bg-chart-2",

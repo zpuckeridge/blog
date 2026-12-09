@@ -64,7 +64,7 @@ export interface RhythmBarChart {
   points: RhythmPoint[];
   scaleMin: number;
   sharedScale: boolean;
-  stackPalette: "meals" | "people" | "place" | "supplements" | null;
+  stackPalette: "meals" | "people" | "place" | null;
   stacked: boolean;
   mark: "area" | "bars" | "line";
 }
@@ -128,7 +128,6 @@ export interface ActivityCharts {
   place: RhythmBarChart;
   reading: RhythmBarChart;
   sleep: SleepChart;
-  supplements: RhythmStripChart;
   weekSteps: WeekShapeChart | null;
   weekWork: WeekShapeChart;
   weight: RhythmBarChart;
@@ -303,8 +302,6 @@ const signedDecimal = (delta: number, unit: string): string => {
   return `Δ ${sign}${text} ${unit}`;
 };
 
-const isCreatine = (name: string): boolean => name.toLowerCase() === "creatine";
-
 const daysPerWeekDelta = (delta: number): string =>
   signedDecimal(delta * 7, "days");
 
@@ -447,7 +444,7 @@ interface SeriesInput {
   quantizeCompare: (value: number) => number;
   sharedScale: boolean;
   smoothCompare: boolean;
-  stackPalette?: "people" | "place" | "supplements";
+  stackPalette?: "people" | "place";
   stacked: boolean;
   tightScale?: boolean;
   unhealthy?: readonly (number | null)[];
@@ -458,46 +455,6 @@ interface SeriesInput {
   summaryCompareValues?: readonly (number | null)[];
   summaryCompletedIndex?: number;
 }
-
-const supplementStripRows = (
-  lists: readonly (readonly string[] | undefined)[]
-): { name: string; values: (boolean | null)[] }[] => {
-  const counts = new Map<string, { count: number; label: string }>();
-  for (const list of lists) {
-    if (!list) {
-      continue;
-    }
-    for (const name of list) {
-      const key = name.toLowerCase();
-      const existing = counts.get(key);
-      if (existing) {
-        existing.count += 1;
-      } else {
-        counts.set(key, { count: 1, label: name });
-      }
-    }
-  }
-
-  return [...counts.values()]
-    .toSorted((left, right) => {
-      if (isCreatine(left.label) !== isCreatine(right.label)) {
-        return isCreatine(left.label) ? -1 : 1;
-      }
-      return right.count - left.count;
-    })
-    .slice(0, 6)
-    .map((entry) => ({
-      name: entry.label,
-      values: lists.map((list) => {
-        if (!list) {
-          return null;
-        }
-        return list.some(
-          (name) => name.toLowerCase() === entry.label.toLowerCase()
-        );
-      }),
-    }));
-};
 
 const stripState = (value: boolean | null): "empty" | "off" | "on" => {
   if (value === null) {
@@ -1488,60 +1445,6 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     ...summary,
   });
 
-  const supplementListsHistory = historyDates.map(
-    (isoDate) => day(isoDate)?.supplements
-  );
-  const supplementLists = chartTail(supplementListsHistory);
-  const anySupplementHistory = supplementListsHistory.map((list) => {
-    if (!list) {
-      return null;
-    }
-    return list.length > 0 ? 1 : 0;
-  });
-  const anySupplement = chartTail(anySupplementHistory);
-  const supplementsChart = buildSeriesChart({
-    barValues: supplementLists.map((list) => (list ? list.length : null)),
-    compareValues: anySupplement,
-    completedIndex,
-    dates,
-    drawBarAverage: false,
-    fixedScale: { max: 4, min: 0 },
-    formatBar: formatDaysPerWeek,
-    formatBarDelta: daysPerWeekDelta,
-    formatCompare: formatDaysPerWeek,
-    formatCompareDelta: daysPerWeekDelta,
-    headline: "compare",
-    healthy: supplementLists.map((list) =>
-      list?.some((name) => isCreatine(name)) ? 1 : null
-    ),
-    labelFor: (index) => {
-      const list = supplementLists[index];
-      const date = formatChartDay(dates[index] ?? "");
-      if (!list) {
-        return `${date}, no supplement note`;
-      }
-      if (list.length === 0) {
-        return `${date}, no supplements`;
-      }
-      return `${date}, ${list.join(", ")}`;
-    },
-    quantizeBar: (value) => Math.round(value * 100) / 100,
-    quantizeCompare: (value) => Math.round(value * 100) / 100,
-    sharedScale: false,
-    smoothCompare: true,
-    stackPalette: "supplements",
-    stacked: true,
-    unhealthy: supplementLists.map((list) => {
-      if (!list) {
-        return null;
-      }
-      const others = list.filter((name) => !isCreatine(name)).length;
-      return others > 0 ? others : null;
-    }),
-    summaryCompareValues: anySupplementHistory,
-    ...summary,
-  });
-
   const nights: SleepNight[] = dates.map((isoDate, index) => {
     const span = sleep[index];
     const fractions = span ? sleepAxisFractions(span.bedAt, span.wokeAt) : null;
@@ -1617,10 +1520,6 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     home,
     place,
     reading: readingChart,
-    supplements: toStrip(
-      supplementsChart,
-      supplementStripRows(supplementLists)
-    ),
     weight: weightChart,
     workouts: workoutsChart,
     sleep: {
