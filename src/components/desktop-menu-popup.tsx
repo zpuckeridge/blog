@@ -15,7 +15,7 @@ const isCurrentItem = (pathname: string, href: string) =>
 
 const DesktopMenuPopup = ({ pathname }: { pathname: string }) => (
   <Menu.Portal>
-    <Menu.Positioner align="end" sideOffset={6}>
+    <Menu.Positioner align="end" className="z-50" sideOffset={6}>
       <Menu.Popup
         className={cn(
           "z-50 min-w-36 origin-(--transform-origin) bg-muted text-foreground text-sm outline-hidden dark:bg-neutral-900 dark:text-muted-foreground",

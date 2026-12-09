@@ -8,8 +8,10 @@ import {
   expandableListGridClassName,
   expandableListItemClassName,
   expandableListItemExpandedClassName,
-  expandableListItemsClassName,
   expandableListMetaClassName,
+  expandableListPreviewFadeClassName,
+  expandableListPreviewFades,
+  expandableListPreviewListClassNameFor,
   expandableListSectionHeaderClassName,
   expandableListSectionHeaderMainClassName,
   expandableListSectionLinkClassName,
@@ -43,7 +45,7 @@ const BooksPreview = ({ books }: { books: Book[] }) => {
           </a>
         </div>
         <div
-          className={`${expandableListItemsClassName} relative h-36 overflow-hidden`}
+          className={expandableListPreviewListClassNameFor(previewBooks.length)}
         >
           {previewBooks.map((book: Book) => {
             const isExpanded = expandedBook === book.id.toString();
@@ -54,7 +56,6 @@ const BooksPreview = ({ books }: { books: Book[] }) => {
               >
                 <button
                   aria-expanded={isExpanded}
-                  aria-label={`${book.title} - Click to ${isExpanded ? "hide" : "show"} details`}
                   className={expandableListTriggerClassName}
                   data-id={book.id.toString()}
                   onClick={handleToggle}
@@ -109,7 +110,9 @@ const BooksPreview = ({ books }: { books: Book[] }) => {
               </div>
             );
           })}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-20 bg-gradient-to-t from-white dark:from-background" />
+          {expandableListPreviewFades(previewBooks.length) ? (
+            <div className={expandableListPreviewFadeClassName} />
+          ) : null}
         </div>
       </div>
     </div>

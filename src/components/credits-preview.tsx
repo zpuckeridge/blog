@@ -2,14 +2,17 @@ import { compareDesc } from "date-fns";
 import { useCallback, useState } from "react";
 
 import ContentThumbnail from "@/components/content-thumbnail";
+import LinkWithIcon from "@/components/link-with-icon";
 import type { Credit } from "@/interfaces/content-item";
 import {
   expandableListDetailsClassName,
   expandableListGridClassName,
   expandableListItemClassName,
   expandableListItemExpandedClassName,
-  expandableListItemsClassName,
   expandableListMetaClassName,
+  expandableListPreviewFadeClassName,
+  expandableListPreviewFades,
+  expandableListPreviewListClassNameFor,
   expandableListSectionHeaderClassName,
   expandableListSectionHeaderMainClassName,
   expandableListSectionLinkClassName,
@@ -46,7 +49,9 @@ const CreditsPreview = ({ credits }: { credits: Credit[] }) => {
           </a>
         </div>
         <div
-          className={`${expandableListItemsClassName} relative h-36 overflow-hidden`}
+          className={expandableListPreviewListClassNameFor(
+            previewCredits.length
+          )}
         >
           {previewCredits.map((credit: Credit) => {
             const isExpanded = expandedCredit === credit.id.toString();
@@ -57,7 +62,6 @@ const CreditsPreview = ({ credits }: { credits: Credit[] }) => {
               >
                 <button
                   aria-expanded={isExpanded}
-                  aria-label={`${credit.title} - Click to ${isExpanded ? "hide" : "show"} details`}
                   className={expandableListTriggerClassName}
                   data-id={credit.id.toString()}
                   onClick={handleToggle}
@@ -110,14 +114,9 @@ const CreditsPreview = ({ credits }: { credits: Credit[] }) => {
                     {credit.link && (
                       <div className="min-w-20 whitespace-nowrap bg-neutral-100 px-3 py-1 dark:bg-neutral-900">
                         <p className="text-sm text-muted-foreground">Link</p>
-                        <a
-                          className="text-sm text-black hover:text-muted-foreground dark:text-white dark:hover:text-muted-foreground"
-                          href={credit.link}
-                          rel="noopener noreferrer"
-                          target="_blank"
-                        >
+                        <LinkWithIcon href={credit.link} variant="offsite">
                           RSP
-                        </a>
+                        </LinkWithIcon>
                       </div>
                     )}
                   </div>
@@ -125,7 +124,9 @@ const CreditsPreview = ({ credits }: { credits: Credit[] }) => {
               </div>
             );
           })}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-20 bg-gradient-to-t from-white dark:from-background" />
+          {expandableListPreviewFades(previewCredits.length) ? (
+            <div className={expandableListPreviewFadeClassName} />
+          ) : null}
         </div>
       </div>
     </div>

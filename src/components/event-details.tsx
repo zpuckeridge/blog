@@ -23,7 +23,7 @@ const EventDetails = ({ event }: { event: Event }) => (
       <div className="min-w-20 bg-neutral-100 px-3 py-1 dark:bg-neutral-900">
         <p className="text-sm text-muted-foreground">Link</p>
         <p className="text-sm">
-          <LinkWithIcon href={event.url} variant="default">
+          <LinkWithIcon href={event.url} variant="offsite">
             Website
           </LinkWithIcon>
         </p>
