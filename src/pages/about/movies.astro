@@ -1,10 +1,11 @@
 ---
 import MoviesPage from "@/components/movies-page";
 import Layout from "@/layouts/layout.astro";
-import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
 import { getMovies } from "@/lib/directus-content";
+import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
+import { partitionWatched } from "@/lib/shows";
 
-const movies = await getMovies();
+const { movies } = partitionWatched(await getMovies());
 
 const pageMeta = createPageMetadata({
   description:

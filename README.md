@@ -193,21 +193,21 @@ Tracks with no catalogue ISRC, karaoke or tribute uploads, and titles that diffe
 
 ## 📁 Structure
 
-| Route                                                                                           | Description                                                                    |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `/`                                                                                             | Home — projects, recent articles, GitHub graph, location, Discord, now playing |
-| `/timeline`                                                                                     | All posts and notes (search and tag filters)                                   |
-| `/timeline/[slug]`                                                                              | Post (MDX)                                                                     |
-| `/timeline/tag/[tag]`                                                                           | Posts for one tag                                                              |
-| `/activity`                                                                                     | Status heatmaps, reading and credits, live visitor activity                    |
-| `/music`                                                                                        | Apple Music listen history                                                     |
-| `/videos`, `/video/[slug]`                                                                      | Video index and player (password gate)                                         |
-| `/projects`                                                                                     | Project list                                                                   |
-| `/about`, `/about/articles`, `/about/books`, `/about/movies`, `/about/events`, `/about/credits` | About, reading log, and lists                                                  |
-| `/uses`                                                                                         | Tools and gear (Directus)                                                      |
-| `/cv`                                                                                           | Résumé                                                                         |
-| `/colophon`                                                                                     | Stack, type, credits, and legal imprint                                        |
-| `/rss.xml`, `/sitemap.xml`, `/llms.txt`                                                         | Feeds and discovery                                                            |
+| Route                                                                                                           | Description                                                                    |
+| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `/`                                                                                                             | Home — projects, recent articles, GitHub graph, location, Discord, now playing |
+| `/timeline`                                                                                                     | All posts and notes (search and tag filters)                                   |
+| `/timeline/[slug]`                                                                                              | Post (MDX)                                                                     |
+| `/timeline/tag/[tag]`                                                                                           | Posts for one tag                                                              |
+| `/activity`                                                                                                     | Status heatmaps, reading and credits, live visitor activity                    |
+| `/music`                                                                                                        | Apple Music listen history                                                     |
+| `/videos`, `/video/[slug]`                                                                                      | Video index and player (password gate)                                         |
+| `/projects`                                                                                                     | Project list                                                                   |
+| `/about`, `/about/articles`, `/about/books`, `/about/movies`, `/about/shows`, `/about/events`, `/about/credits` | About, reading log, and lists                                                  |
+| `/uses`                                                                                                         | Tools and gear (Directus)                                                      |
+| `/cv`                                                                                                           | Résumé                                                                         |
+| `/colophon`                                                                                                     | Stack, type, credits, and legal imprint                                        |
+| `/rss.xml`, `/sitemap.xml`, `/llms.txt`                                                                         | Feeds and discovery                                                            |
 
 `/blog` redirects to `/timeline`. `/imprint` redirects to `/colophon#imprint`.
 
