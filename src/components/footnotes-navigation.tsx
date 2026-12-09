@@ -1,52 +1,13 @@
 import { useCallback } from "react";
 
 import { highlightReference } from "@/lib/reference-highlight";
+import { sentenceBounds } from "@/lib/sentence-bounds";
 import { trimLinkChildren } from "@/lib/trim-link-children";
 
 type FootnotesNavigationProps = React.ComponentPropsWithoutRef<"a"> & {
   href: string;
   children: React.ReactNode;
   "data-footnote-backref"?: string;
-};
-
-const SENTENCE_CHAR = /[.!?]/u;
-const WHITESPACE_CHAR = /\s/u;
-
-const isSentenceEnd = (char: string | undefined) =>
-  char !== undefined && SENTENCE_CHAR.test(char);
-
-const sentenceBounds = (prose: string, referenceAt: number) => {
-  let cursor = referenceAt;
-  while (cursor > 0 && WHITESPACE_CHAR.test(prose[cursor - 1] ?? "")) {
-    cursor -= 1;
-  }
-
-  let end = prose.length;
-  let searchFrom = referenceAt;
-  if (isSentenceEnd(prose[cursor - 1])) {
-    end = cursor;
-    searchFrom = cursor - 1;
-  } else {
-    for (let index = referenceAt; index < prose.length; index += 1) {
-      if (isSentenceEnd(prose[index])) {
-        end = index + 1;
-        break;
-      }
-    }
-  }
-
-  let start = 0;
-  for (let index = searchFrom - 1; index >= 0; index -= 1) {
-    if (isSentenceEnd(prose[index])) {
-      start = index + 1;
-      break;
-    }
-  }
-  while (WHITESPACE_CHAR.test(prose[start] ?? "")) {
-    start += 1;
-  }
-
-  return { end, start };
 };
 
 const pointAt = (
