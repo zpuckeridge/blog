@@ -272,7 +272,6 @@ describe("buildActivityCharts", () => {
     assert.equal(charts.sleep.empty, true);
     assert.equal(charts.vices.empty, true);
     assert.equal(charts.people.empty, true);
-    assert.equal(charts.supplements.empty, true);
     assert.equal(charts.weekWork.empty, true);
     assert.equal(charts.weekSteps, null);
   });

@@ -47,20 +47,6 @@ const atBrisbane = (isoDate: string, hours: number, minutes: number): number =>
 const mealQuality = (salt: number): MealQuality =>
   salt % 5 === 0 ? "unhealthy" : "healthy";
 
-const seedSupplements = (index: number): string[] => {
-  if (index % 8 === 0) {
-    return [];
-  }
-
-  return [
-    "Creatine",
-    index % 2 === 0 ? "Berberine" : null,
-    index % 3 === 0 ? "Apple cider vinegar" : null,
-    index % 2 === 1 ? "Vitamin C" : null,
-    index % 4 === 0 ? "Vitamin D" : null,
-  ].filter((name) => name !== null);
-};
-
 const buildRhythmDays = (dates: readonly string[]): RhythmStore => {
   const days: Record<string, RhythmDay> = {};
   for (const [index, isoDate] of dates.entries()) {
@@ -96,7 +82,6 @@ const buildRhythmDays = (dates: readonly string[]): RhythmStore => {
       hungOutOnline: index % 3 === 0,
       mood: 1 + ((index + weekday) % 5),
       readMinutes: index % 4 === 0 ? 0 : 20 + (index % 5) * 8,
-      supplements: seedSupplements(index),
       weightKg:
         Math.round((78.4 + Math.sin(index / 8) * 0.7 - index * 0.012) * 10) /
         10,
@@ -171,9 +156,8 @@ export const ensureDevActivityChartSeed = async (kv: SeedKv): Promise<void> => {
     kv.get(RHYTHMS_KV_KEY),
     kv.get(STATUS_HISTORY_KV_KEY),
   ]);
-  const refreshRhythms = !Object.values(readRhythmStore(rhythms).days).some(
-    (day) => day.supplements?.includes("Berberine") === true
-  );
+  const refreshRhythms =
+    Object.keys(readRhythmStore(rhythms).days).length === 0;
   if (!refreshRhythms && status) {
     await import("./music-stats-dev-seed").then(({ ensureDevMusicSeed }) =>
       ensureDevMusicSeed(kv)

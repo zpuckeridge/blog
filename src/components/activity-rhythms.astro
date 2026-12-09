@@ -81,12 +81,6 @@ const { charts } = Astro.props;
       emptyLabel="No socialising logged yet."
       title="Socialising"
     />
-    <RhythmStrip
-      caption="One row for each supplement logged. Creatine is first. A gap is a day with no log, and a blank row is a day with none taken."
-      chart={charts.supplements}
-      emptyLabel="No supplement notes yet."
-      title="Supplements"
-    />
   </div>
   <RhythmBarChart
     caption="Minutes read. A logged zero is a day with no reading."

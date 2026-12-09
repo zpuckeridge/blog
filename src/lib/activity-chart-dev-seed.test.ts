@@ -40,7 +40,5 @@ describe("dev activity seed", () => {
     assert.equal(charts.people.empty, false);
     assert.match(charts.weight.headline ?? "", /kg/u);
     assert.match(charts.vices.headline ?? "", /a week/u);
-    assert.equal(charts.supplements.empty, false);
-    assert.match(charts.supplements.headline ?? "", /a week/u);
   });
 });
