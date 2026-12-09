@@ -1,4 +1,4 @@
-import ContentThumbnail from "@/components/content-thumbnail";
+import EventThumbnail from "@/components/event-thumbnail";
 import LinkWithIcon from "@/components/link-with-icon";
 import type { Event } from "@/interfaces/content-item";
 import { formatDirectusRelationList } from "@/lib/directus-relations";
@@ -6,9 +6,7 @@ import { formatEventVenue } from "@/lib/events";
 
 const EventDetails = ({ event }: { event: Event }) => (
   <>
-    {event.image && (
-      <ContentThumbnail alt={event.title} assetId={event.image} />
-    )}
+    {event.image && <EventThumbnail alt={event.title} assetId={event.image} />}
     <div className="min-w-20 bg-neutral-100 px-3 py-1 dark:bg-neutral-900">
       <p className="text-sm text-muted-foreground">Venue</p>
       <p className="text-sm">{formatEventVenue(event)}</p>
