@@ -3,6 +3,7 @@ import { readItems } from "@directus/sdk";
 import type {
   Book,
   Credit,
+  Event,
   Movie,
   Note,
   Project,
@@ -211,6 +212,41 @@ export const getMovies = (): Promise<Movie[]> =>
       return movies as Movie[];
     } catch (error) {
       console.error("Error fetching movies:", error);
+      return [];
+    }
+  });
+
+export const getEvents = (): Promise<Event[]> =>
+  withContentCache("events", async () => {
+    try {
+      const events = await getDirectus().request(
+        readItems("events", {
+          fields: [
+            "id",
+            "status",
+            "date_created",
+            "date_updated",
+            "title",
+            "date",
+            "venue",
+            "city",
+            "with",
+            "image",
+            "url",
+            "notes",
+          ],
+          filter: {
+            status: {
+              _eq: "published",
+            },
+          },
+          sort: ["date"],
+        })
+      );
+
+      return events as Event[];
+    } catch (error) {
+      console.error("Error fetching events:", error);
       return [];
     }
   });

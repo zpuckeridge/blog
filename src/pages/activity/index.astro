@@ -7,6 +7,7 @@ import { ACTIVITY_FEED_NAME } from "@/lib/activity-api";
 import {
   getBooks,
   getCredits,
+  getEvents,
   getMovies,
   getReadArticles,
 } from "@/lib/directus-content";
@@ -18,7 +19,7 @@ export const prerender = false;
 
 const pageMeta = createPageMetadata({
   description:
-    "What I've been up to: time in bed, meals, time at work and at home, articles and books I've read, films I've watched and been credited in, plus a live anonymous view of recent visits.",
+    "What I've been up to: time in bed, meals, time at work and at home, articles and books I've read, films I've watched, events I'm going to or have been to, film credits, plus a live anonymous view of recent visits.",
   noIndex: true,
   path: "/activity",
   title: "Activity",
@@ -26,12 +27,13 @@ const pageMeta = createPageMetadata({
 
 const fullTitle = formatPageTitle("Activity");
 const activityStore = workersEnv.ACTIVITY_FEED_STORE;
-const [initialEvents, charts, books, movies, credits, articles] =
+const [initialEvents, charts, books, movies, events, credits, articles] =
   await Promise.all([
     activityStore ? activityStore.getByName(ACTIVITY_FEED_NAME).list() : [],
     getServerActivityCharts(),
     getBooks(),
     getMovies(),
+    getEvents(),
     getCredits(),
     getReadArticles(),
   ]);
@@ -56,6 +58,7 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
       books={books}
       client:idle
       credits={credits}
+      events={events}
       movies={movies}
     />
     <ActivityFeed client:idle initialEvents={initialEvents} />

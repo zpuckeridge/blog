@@ -67,6 +67,25 @@ export interface Movie {
   with: string[];
 }
 
+export interface Event {
+  id: number;
+  status: string;
+  date_created: Date;
+  date_updated: Date;
+  title: string;
+  date: string;
+  venue: string;
+  /** Missing or undefined when not set in Directus. */
+  city?: string;
+  with?: { name: string }[] | string[];
+  /** Missing or undefined when not set in Directus. */
+  image?: string;
+  /** Missing or undefined when not set in Directus. */
+  url?: string;
+  /** Missing or undefined when not set in Directus. */
+  notes?: string;
+}
+
 export interface Credit {
   id: number;
   status: string;

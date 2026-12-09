@@ -67,6 +67,7 @@ describe("buildJsonLdPayload", () => {
       ["/about/articles", "Articles"],
       ["/about/books", "Books"],
       ["/about/movies", "Movies"],
+      ["/about/events", "Events"],
       ["/about/credits", "Credits"],
       ["/music", "Music"],
     ] as const) {
