@@ -43,15 +43,13 @@ const BooksAll = ({ books }: { books: Book[] }) => {
           <div className={expandableListGridClassName} key={year}>
             <div className={expandableListYearHeaderClassName}>
               <div className={expandableListSectionHeaderMainClassName}>
-                <p className="shrink-0 text-muted-foreground text-sm">
-                  {booksByYear[year].length}
-                </p>
+                <p className="shrink-0 text-muted-foreground text-sm">{year}</p>
                 <hr className="min-w-0 flex-1 border-dotted border-border" />
               </div>
               <p
                 className={`${expandableListMetaClassName} text-muted-foreground text-sm`}
               >
-                {year}
+                {booksByYear[year].length}
               </p>
             </div>
             <div className={expandableListItemsClassName}>

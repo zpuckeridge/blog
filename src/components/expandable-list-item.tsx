@@ -35,7 +35,6 @@ const ExpandableListItem = ({
   >
     <button
       aria-expanded={isExpanded}
-      aria-label={`${title} - Click to ${isExpanded ? "hide" : "show"} details`}
       className={expandableListTriggerClassName}
       data-id={id}
       onClick={onToggle}

@@ -3,12 +3,14 @@ import { useCallback, useState } from "react";
 
 import ContentThumbnail from "@/components/content-thumbnail";
 import ExpandableListItem from "@/components/expandable-list-item";
+import LinkWithIcon from "@/components/link-with-icon";
 import type { Credit } from "@/interfaces/content-item";
 import {
   expandableListGridClassName,
   expandableListItemsClassName,
   expandableListMetaClassName,
   expandableListSectionHeaderMainClassName,
+  expandableListYearGroupsClassName,
   expandableListYearHeaderClassName,
 } from "@/lib/expandable-list";
 import { formatDdMm } from "@/lib/format-in-brisbane";
@@ -36,20 +38,18 @@ const CreditsAll = ({ credits }: { credits: Credit[] }) => {
       <h1 className="font-redaction text-black text-xl dark:text-white">
         Credits
       </h1>
-      <div className="flex w-full flex-col gap-4">
+      <div className={expandableListYearGroupsClassName}>
         {years.map((year) => (
           <div className={expandableListGridClassName} key={year}>
             <div className={expandableListYearHeaderClassName}>
               <div className={expandableListSectionHeaderMainClassName}>
-                <p className="shrink-0 text-muted-foreground text-sm">
-                  {creditsByYear[year].length}
-                </p>
+                <p className="shrink-0 text-muted-foreground text-sm">{year}</p>
                 <hr className="min-w-0 flex-1 border-dotted border-border" />
               </div>
               <p
                 className={`${expandableListMetaClassName} text-muted-foreground text-sm`}
               >
-                {year}
+                {creditsByYear[year].length}
               </p>
             </div>
             <div className={expandableListItemsClassName}>
@@ -107,14 +107,9 @@ const CreditsAll = ({ credits }: { credits: Credit[] }) => {
                       {credit.link && (
                         <div className="min-w-20 whitespace-nowrap bg-neutral-100 px-3 py-1 dark:bg-neutral-900">
                           <p className="text-sm text-muted-foreground">Link</p>
-                          <a
-                            className="text-sm text-black hover:text-muted-foreground dark:text-white dark:hover:text-muted-foreground"
-                            href={credit.link}
-                            rel="noopener noreferrer"
-                            target="_blank"
-                          >
+                          <LinkWithIcon href={credit.link} variant="offsite">
                             RSP
-                          </a>
+                          </LinkWithIcon>
                         </div>
                       )}
                     </ExpandableListItem>

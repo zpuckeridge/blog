@@ -34,15 +34,13 @@ const EventsSection = ({
     <div className={expandableListGridClassName}>
       <div className={expandableListYearHeaderClassName}>
         <div className={expandableListSectionHeaderMainClassName}>
-          <p className="shrink-0 text-muted-foreground text-sm">
-            {events.length}
-          </p>
+          <p className="shrink-0 text-muted-foreground text-sm">{label}</p>
           <hr className="min-w-0 flex-1 border-dotted border-border" />
         </div>
         <p
           className={`${expandableListMetaClassName} text-muted-foreground text-sm`}
         >
-          {label}
+          {events.length}
         </p>
       </div>
       <div className={expandableListItemsClassName}>
@@ -52,7 +50,7 @@ const EventsSection = ({
             <ExpandableListItem
               contentClassName="flex flex-row flex-wrap gap-1"
               date={formatDdMmYy(event.date)}
-              expandedDetailsClassName="max-h-48 opacity-100"
+              expandedDetailsClassName="max-h-[32rem] opacity-100"
               id={event.id.toString()}
               isExpanded={isExpanded}
               key={event.id}

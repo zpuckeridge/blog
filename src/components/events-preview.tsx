@@ -8,8 +8,11 @@ import {
   expandableListGridClassName,
   expandableListItemClassName,
   expandableListItemExpandedClassName,
-  expandableListItemsClassName,
   expandableListMetaClassName,
+  expandableListPreviewExpandedListClassName,
+  expandableListPreviewFadeClassName,
+  expandableListPreviewFades,
+  expandableListPreviewListClassNameFor,
   expandableListSectionHeaderClassName,
   expandableListSectionHeaderMainClassName,
   expandableListSectionLinkClassName,
@@ -23,6 +26,10 @@ const EventsPreview = ({ events }: { events: Event[] }) => {
   const sortedEvents = [...upcoming, ...past];
   const previewEvents = eventsPreviewList(events);
   const [expandedEvent, setExpandedEvent] = useState<string | null>(null);
+  const previewListClassName =
+    expandedEvent === null
+      ? expandableListPreviewListClassNameFor(previewEvents.length)
+      : expandableListPreviewExpandedListClassName;
 
   const handleToggle = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
     const id = e.currentTarget.dataset.id ?? "";
@@ -44,9 +51,7 @@ const EventsPreview = ({ events }: { events: Event[] }) => {
             See all {sortedEvents.length}
           </a>
         </div>
-        <div
-          className={`${expandableListItemsClassName} relative h-36 overflow-hidden`}
-        >
+        <div className={previewListClassName}>
           {previewEvents.map((event: Event) => {
             const isExpanded = expandedEvent === event.id.toString();
             return (
@@ -56,7 +61,6 @@ const EventsPreview = ({ events }: { events: Event[] }) => {
               >
                 <button
                   aria-expanded={isExpanded}
-                  aria-label={`${event.title} - Click to ${isExpanded ? "hide" : "show"} details`}
                   className={expandableListTriggerClassName}
                   data-id={event.id.toString()}
                   onClick={handleToggle}
@@ -71,7 +75,9 @@ const EventsPreview = ({ events }: { events: Event[] }) => {
                 </button>
                 <div
                   className={`${expandableListDetailsClassName} overflow-hidden transition-all duration-200 ease-in-out ${
-                    isExpanded ? "max-h-40 opacity-100" : "max-h-0 opacity-0"
+                    isExpanded
+                      ? "max-h-[32rem] opacity-100"
+                      : "max-h-0 opacity-0"
                   }`}
                 >
                   <div className="flex flex-row flex-wrap gap-1">
@@ -81,7 +87,10 @@ const EventsPreview = ({ events }: { events: Event[] }) => {
               </div>
             );
           })}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 h-20 bg-gradient-to-t from-white dark:from-background" />
+          {expandedEvent === null &&
+          expandableListPreviewFades(previewEvents.length) ? (
+            <div className={expandableListPreviewFadeClassName} />
+          ) : null}
         </div>
       </div>
     </div>
