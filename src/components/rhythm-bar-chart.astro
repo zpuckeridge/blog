@@ -1,6 +1,7 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
+import { chartDayNotch } from "@/lib/rhythm-charts";
 import type { RhythmBarChart } from "@/lib/rhythm-charts";
 
 interface LegendItem {
@@ -192,6 +193,25 @@ const described = chart.headline
           y1={baseline}
           y2={baseline}
         />
+        {
+          marks.map((mark, index) => {
+            const date = chart.points[index]?.date;
+            if (!date) {
+              return null;
+            }
+            return (
+              <line
+                class="stroke-border"
+                stroke-width="1"
+                vector-effect="non-scaling-stroke"
+                x1={mark.cx}
+                x2={mark.cx}
+                y1={baseline}
+                y2={baseline + chartDayNotch(date)}
+              />
+            );
+          })
+        }
         {
           chart.mark === "area"
             ? areaRuns.map((run) => (

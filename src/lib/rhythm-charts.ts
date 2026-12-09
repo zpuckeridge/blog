@@ -80,6 +80,7 @@ export interface RhythmStripRow {
 }
 
 export interface RhythmStripChart {
+  dates: string[];
   delta: string | null;
   empty: boolean;
   headline: string | null;
@@ -176,6 +177,17 @@ export const brisbaneWeekdayIndex = (isoDate: string): number => {
   const name = weekdayFormatter.format(new Date(`${isoDate}T12:00:00+10:00`));
   const index = WEEKDAY_NAMES.indexOf(name);
   return index === -1 ? 0 : index;
+};
+
+/** Length of the tick under a day. Mondays and the first of a month run longer. */
+export const chartDayNotch = (isoDate: string): number => {
+  if (isoDate.slice(8, 10) === "01") {
+    return 7;
+  }
+  if (brisbaneWeekdayIndex(isoDate) === 1) {
+    return 5;
+  }
+  return 2.5;
 };
 
 export const isBrisbaneWeekend = (isoDate: string): boolean => {
@@ -470,6 +482,7 @@ const toStrip = (
   summary: RhythmBarChart,
   rows: { name: string; values: readonly (boolean | null)[] }[]
 ): RhythmStripChart => ({
+  dates: summary.points.map((point) => point.date),
   delta: summary.delta,
   empty: summary.empty,
   headline: summary.headline,

@@ -5,6 +5,7 @@ import {
   BASELINE_SHIFT,
   brisbaneDatesEnding,
   brisbaneWeekdayIndex,
+  chartDayNotch,
   buildActivityCharts,
   CHART_HISTORY_DAYS,
   countsTowardWorkChart,
@@ -46,6 +47,12 @@ describe("weekday index", () => {
   it("treats 9 November 2026 as Monday", () => {
     assert.equal(brisbaneWeekdayIndex("2026-11-09"), 1);
     assert.equal(brisbaneWeekdayIndex("2026-11-13"), 5);
+  });
+
+  it("gives Mondays and the first of the month a longer notch", () => {
+    assert.equal(chartDayNotch("2026-11-09"), 5);
+    assert.equal(chartDayNotch("2026-11-10"), 2.5);
+    assert.equal(chartDayNotch("2026-12-01"), 7);
   });
 
   it("marks Saturday and Sunday as weekends in Brisbane", () => {

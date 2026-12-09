@@ -1,6 +1,7 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
+import { chartDayNotch } from "@/lib/rhythm-charts";
 import type { SleepChart } from "@/lib/rhythm-charts";
 
 interface Props {
@@ -39,8 +40,10 @@ const nights = chart.nights.map((night, index) => {
   const y =
     night.start === null ? PAD_TOP : PAD_TOP + night.start * plotHeight;
   return {
+    cx: LABEL_WIDTH + index * slot + slot / 2,
     height,
     label: night.label,
+    notch: chartDayNotch(night.date),
     width: slot * 0.72,
     x: LABEL_WIDTH + index * slot + slot * 0.14,
     y,
@@ -104,6 +107,19 @@ const nights = chart.nights.map((night, index) => {
           y1={baseline}
           y2={baseline}
         />
+        {
+          nights.map((night) => (
+            <line
+              class="stroke-border"
+              stroke-width="1"
+              vector-effect="non-scaling-stroke"
+              x1={night.cx}
+              x2={night.cx}
+              y1={baseline}
+              y2={baseline + night.notch}
+            />
+          ))
+        }
         {
           nights.map((night) => (
             <>
