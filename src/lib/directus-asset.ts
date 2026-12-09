@@ -17,6 +17,7 @@ export const IMAGE_FITS = ["contain", "cover", "inside", "outside"] as const;
 type ImageFormat = (typeof IMAGE_FORMATS)[number];
 
 interface DirectusAssetOptions {
+  fit?: (typeof IMAGE_FITS)[number];
   format?: ImageFormat;
   height?: number;
   quality?: number;
@@ -56,8 +57,8 @@ export const directusAssetUrl = (
   assetId: string,
   options: DirectusAssetOptions = {}
 ): string => {
-  const { format = "webp", height, quality = 80, width = 300 } = options;
-  return withParams(assetId, { format, height, quality, width });
+  const { fit, format = "webp", height, quality = 80, width = 300 } = options;
+  return withParams(assetId, { fit, format, height, quality, width });
 };
 
 export const CONTENT_IMAGE_WIDTHS = [640, 960, 1280] as const;
