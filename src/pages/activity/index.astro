@@ -13,13 +13,14 @@ import {
 } from "@/lib/directus-content";
 import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
 import { getServerActivityCharts } from "@/lib/rhythm-charts";
+import { partitionWatched } from "@/lib/shows";
 import { workersEnv } from "@/lib/workers-env";
 
 export const prerender = false;
 
 const pageMeta = createPageMetadata({
   description:
-    "What I've been up to: time in bed, meals, time at work and at home, articles and books I've read, films I've watched, events I'm going to or have been to, film credits, plus a live anonymous view of recent visits.",
+    "What I've been up to: time in bed, meals, time at work and at home, articles and books I've read, films and shows I've watched, events I'm going to or have been to, film credits, plus a live anonymous view of recent visits.",
   noIndex: true,
   path: "/activity",
   title: "Activity",
@@ -27,7 +28,7 @@ const pageMeta = createPageMetadata({
 
 const fullTitle = formatPageTitle("Activity");
 const activityStore = workersEnv.ACTIVITY_FEED_STORE;
-const [initialEvents, charts, books, movies, events, credits, articles] =
+const [initialEvents, charts, books, watched, events, credits, articles] =
   await Promise.all([
     activityStore ? activityStore.getByName(ACTIVITY_FEED_NAME).list() : [],
     getServerActivityCharts(),
@@ -37,6 +38,7 @@ const [initialEvents, charts, books, movies, events, credits, articles] =
     getCredits(),
     getReadArticles(),
   ]);
+const { movies, shows } = partitionWatched(watched);
 
 Astro.response.headers.set("Cache-Control", "private, no-store");
 ---
@@ -60,6 +62,7 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
       credits={credits}
       events={events}
       movies={movies}
+      shows={shows}
     />
     <ActivityFeed client:idle initialEvents={initialEvents} />
   </div>

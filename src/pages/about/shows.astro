@@ -1,0 +1,26 @@
+---
+import ShowsPage from "@/components/shows-page";
+import Layout from "@/layouts/layout.astro";
+import { getMovies } from "@/lib/directus-content";
+import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
+import { partitionWatched } from "@/lib/shows";
+
+const { shows } = partitionWatched(await getMovies());
+
+const pageMeta = createPageMetadata({
+  description:
+    "Shows I've watched.",
+  path: "/about/shows",
+  title: "Shows",
+});
+
+const fullTitle = formatPageTitle("Shows");
+---
+
+<Layout
+  canonicalUrl={pageMeta.alternates?.canonical}
+  fullTitle={fullTitle}
+  meta={pageMeta}
+>
+  <ShowsPage client:idle shows={shows} />
+</Layout>
