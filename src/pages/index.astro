@@ -236,20 +236,22 @@ const fullTitle = homepageTitle;
 
         <hr class="border-dotted border-border" />
 
-        {
-          githubContributions ? (
-            <ContributionsGraphStatic
-              contributions={githubContributions}
-              cursorUsage={cursorUsage}
-              yearStats={githubYearStats}
-            />
-          ) : (
-            <GitHubContributions
-              client:visible
-              username={githubUsername}
-            />
-          )
-        }
+        <div class="mb-0 pb-10">
+          {
+            githubContributions ? (
+              <ContributionsGraphStatic
+                contributions={githubContributions}
+                cursorUsage={cursorUsage}
+                yearStats={githubYearStats}
+              />
+            ) : (
+              <GitHubContributions
+                client:visible
+                username={githubUsername}
+              />
+            )
+          }
+        </div>
 
         <hr class="border-dotted border-border" />
 
