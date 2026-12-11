@@ -12,7 +12,7 @@ import {
   waitUntilFromLocals,
   WORKER_HTML_CACHE_CONTROL,
 } from "@/lib/html-cache";
-import { HTML_CONTENT_SECURITY_POLICY } from "@/lib/security-headers";
+import { htmlContentSecurityPolicy } from "@/lib/security-headers";
 import { isProtectedVideoPath } from "@/lib/video-paths";
 
 const REFERRER_POLICY = "strict-origin-when-cross-origin";
@@ -60,7 +60,10 @@ export const onRequest = defineMiddleware(async (context, next) => {
     });
   }
 
-  headers.set("Content-Security-Policy", HTML_CONTENT_SECURITY_POLICY);
+  headers.set(
+    "Content-Security-Policy",
+    htmlContentSecurityPolicy(import.meta.env.DEV)
+  );
   headers.delete("content-length");
 
   const cacheable =

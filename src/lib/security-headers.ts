@@ -23,3 +23,18 @@ export const HTML_CONTENT_SECURITY_POLICY = [
   "media-src 'self' blob: https://*.mux.com",
   "worker-src 'self' blob:",
 ].join("; ");
+
+// Agentation syncs notes to its local server. Production never opens that port.
+const DEV_AGENTATION_CONNECT_SRC =
+  " http://localhost:4747 http://127.0.0.1:4747";
+
+export const htmlContentSecurityPolicy = (development: boolean): string => {
+  if (!development) {
+    return HTML_CONTENT_SECURITY_POLICY;
+  }
+
+  return HTML_CONTENT_SECURITY_POLICY.replace(
+    "connect-src 'self'",
+    `connect-src 'self'${DEV_AGENTATION_CONNECT_SRC}`
+  );
+};

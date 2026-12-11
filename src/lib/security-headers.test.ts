@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
-import { HTML_CONTENT_SECURITY_POLICY } from "./security-headers.ts";
+import {
+  HTML_CONTENT_SECURITY_POLICY,
+  htmlContentSecurityPolicy,
+} from "./security-headers.ts";
 
 describe("HTML_CONTENT_SECURITY_POLICY", () => {
   it("allows the Cloudflare Web Analytics beacon and challenge scripts", () => {
@@ -41,6 +44,19 @@ describe("HTML_CONTENT_SECURITY_POLICY", () => {
     assert.match(
       HTML_CONTENT_SECURITY_POLICY,
       /connect-src[^;]*https:\/\/react-tweet\.vercel\.app/u
+    );
+  });
+
+  it("allows the local Agentation server only in development", () => {
+    assert.doesNotMatch(HTML_CONTENT_SECURITY_POLICY, /localhost:4747/u);
+    assert.doesNotMatch(htmlContentSecurityPolicy(false), /localhost:4747/u);
+    assert.match(
+      htmlContentSecurityPolicy(true),
+      /connect-src[^;]*http:\/\/localhost:4747/u
+    );
+    assert.match(
+      htmlContentSecurityPolicy(true),
+      /connect-src[^;]*http:\/\/127\.0\.0\.1:4747/u
     );
   });
 });
