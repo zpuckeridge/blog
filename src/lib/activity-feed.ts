@@ -1,5 +1,5 @@
 import { ACTIVITY_PATH } from "@/lib/public-pages";
-import { titleSuffix } from "@/lib/site";
+import { siteLocale, titleSuffix } from "@/lib/site";
 import { isVideoPagePath } from "@/lib/video-paths";
 
 export const ACTIVITY_RETENTION_MS = 24 * 60 * 60 * 1000;
@@ -239,6 +239,99 @@ export const clusterActivityEvents = (
   }
 
   return clusters;
+};
+
+export interface ActivityOpenedPage {
+  action: ActivityEventAction;
+  path: string;
+  title: string;
+}
+
+export interface ActivityVisitSummary {
+  opened: ActivityOpenedPage | null;
+  placeCount: number;
+  visitCount: number;
+}
+
+const hasActivityPlace = (
+  event: Pick<ActivityEvent, "city" | "country" | "countryCode" | "region">
+): boolean =>
+  Boolean(event.city || event.region || event.country || event.countryCode);
+
+const openedPage = (event: ActivityEvent): ActivityOpenedPage => ({
+  action: event.action,
+  path: event.path,
+  title: formatActivityTitle(event.path, event.title, event.action),
+});
+
+/** Counts the events already kept for the feed. Listens are visits, not opens. */
+export const summarizeActivityVisits = (
+  events: readonly ActivityEvent[]
+): ActivityVisitSummary | null => {
+  if (events.length === 0) {
+    return null;
+  }
+
+  const places = new Set<string>();
+  const opens = new Map<
+    string,
+    { count: number; latest: number; page: ActivityOpenedPage }
+  >();
+
+  for (const event of events) {
+    if (hasActivityPlace(event)) {
+      places.add(getActivityLocationKey(event));
+    }
+    if (event.action === "listened") {
+      continue;
+    }
+
+    const at = Date.parse(event.occurredAt);
+    const latest = Number.isNaN(at) ? 0 : at;
+    const existing = opens.get(event.path);
+    if (!existing) {
+      opens.set(event.path, { count: 1, latest, page: openedPage(event) });
+      continue;
+    }
+
+    existing.count += 1;
+    if (latest >= existing.latest) {
+      existing.latest = latest;
+      existing.page = openedPage(event);
+    }
+  }
+
+  let top: { count: number; latest: number; page: ActivityOpenedPage } | null =
+    null;
+  for (const entry of opens.values()) {
+    if (
+      !top ||
+      entry.count > top.count ||
+      (entry.count === top.count && entry.latest > top.latest)
+    ) {
+      top = entry;
+    }
+  }
+
+  return {
+    opened: top?.page ?? null,
+    placeCount: places.size,
+    visitCount: events.length,
+  };
+};
+
+export const formatActivityVisitLead = (
+  summary: Pick<ActivityVisitSummary, "placeCount" | "visitCount">
+): string => {
+  const visits = summary.visitCount.toLocaleString(siteLocale);
+  const visitUnit = summary.visitCount === 1 ? "visit" : "visits";
+  if (summary.placeCount === 0) {
+    return `${visits} ${visitUnit}.`;
+  }
+
+  const places = summary.placeCount.toLocaleString(siteLocale);
+  const placeUnit = summary.placeCount === 1 ? "place" : "places";
+  return `${visits} ${visitUnit} from ${places} ${placeUnit}.`;
 };
 
 export const groupActivityEvents = (

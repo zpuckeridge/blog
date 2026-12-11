@@ -7,11 +7,14 @@ import {
   cleanActivityTitle,
   formatActivityLocation,
   formatActivityTitle,
+  formatActivityVisitLead,
   formatActivityVisitorLine,
   groupActivityEvents,
   isPublicActivityPath,
   pruneActivityEvents,
+  summarizeActivityVisits,
 } from "./activity-feed.ts";
+import type { ActivityEvent } from "./activity-feed.ts";
 
 const now = Date.parse("2026-09-23T03:00:00.000Z");
 
@@ -42,6 +45,13 @@ const createEvent = (
   }
 
   return { ...event, clientLabel, visitorKey };
+};
+
+const present = (event: ReturnType<typeof createEvent>): ActivityEvent => {
+  if (!event) {
+    throw new Error("expected an activity event");
+  }
+  return event;
 };
 
 describe("activity path validation", () => {
@@ -191,5 +201,103 @@ describe("activity action groups", () => {
         { count: 1, path: "/projects" },
       ]
     );
+  });
+});
+
+describe("activity visit summary", () => {
+  it("counts visits, known places, and the page opened most", () => {
+    const listen = present(
+      createActivityEvent(
+        {
+          action: "listened",
+          artist: "Mitski",
+          city: "Melbourne",
+          country: "Australia",
+          countryCode: "AU",
+          path: "/music",
+          region: "Victoria",
+          title: "My Love Mine All Mine",
+        },
+        "listen",
+        new Date("2026-09-23T02:40:00.000Z")
+      )
+    );
+    const events = [
+      present(createEvent("about-new", "2026-09-23T02:59:00.000Z", "/about")),
+      present(createEvent("about-old", "2026-09-23T02:50:00.000Z", "/about")),
+      present(createEvent("home", "2026-09-23T02:45:00.000Z", "/")),
+      { ...listen, visitorKey: "visitor-melbourne" },
+      present(
+        createActivityEvent(
+          { path: "/colophon", title: "Colophon" },
+          "nowhere",
+          new Date("2026-09-23T02:30:00.000Z")
+        )
+      ),
+    ];
+
+    const summary = summarizeActivityVisits(events);
+    assert.ok(summary);
+    assert.equal(summary.visitCount, 5);
+    assert.equal(summary.placeCount, 2);
+    assert.equal(summary.opened?.path, "/about");
+    assert.equal(summary.opened?.title, "About Zacchary");
+    assert.equal(formatActivityVisitLead(summary), "5 visits from 2 places.");
+  });
+
+  it("picks the more recent page when opens tie", () => {
+    const events = [
+      present(createEvent("home", "2026-09-23T02:59:00.000Z", "/")),
+      present(createEvent("about", "2026-09-23T02:40:00.000Z", "/about")),
+    ];
+
+    const summary = summarizeActivityVisits(events);
+    assert.ok(summary);
+    assert.equal(summary.opened?.path, "/");
+    assert.equal(summary.opened?.title, "Home");
+    assert.equal(formatActivityVisitLead(summary), "2 visits from 1 place.");
+  });
+
+  it("skips listens when choosing the page, and skips a feed with nothing in it", () => {
+    const listen = present(
+      createActivityEvent(
+        {
+          action: "listened",
+          city: "Brisbane",
+          country: "AU",
+          countryCode: "AU",
+          path: "/music",
+          region: "Queensland",
+          title: "Bag of Bones",
+        },
+        "listen",
+        new Date("2026-09-23T02:40:00.000Z")
+      )
+    );
+
+    const summary = summarizeActivityVisits([listen]);
+    assert.ok(summary);
+    assert.equal(summary.opened, null);
+    assert.equal(summary.visitCount, 1);
+    assert.equal(summary.placeCount, 1);
+    assert.equal(formatActivityVisitLead(summary), "1 visit from 1 place.");
+    assert.equal(summarizeActivityVisits([]), null);
+  });
+
+  it("drops the place clause when no event has a location", () => {
+    const summary = summarizeActivityVisits([
+      present(
+        createActivityEvent(
+          { path: "/colophon", title: "Colophon" },
+          "one",
+          new Date("2026-09-23T02:30:00.000Z")
+        )
+      ),
+    ]);
+
+    assert.ok(summary);
+    assert.equal(summary.placeCount, 0);
+    assert.equal(summary.opened?.title, "Colophon");
+    assert.equal(formatActivityVisitLead(summary), "1 visit.");
   });
 });

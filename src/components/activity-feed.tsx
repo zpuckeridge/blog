@@ -5,8 +5,10 @@ import useSWR from "swr";
 import {
   clusterActivityEvents,
   formatActivityTitle,
+  formatActivityVisitLead,
   formatActivityVisitorLine,
   groupActivityEvents,
+  summarizeActivityVisits,
 } from "@/lib/activity-feed";
 import type { ActivityCluster, ActivityEvent } from "@/lib/activity-feed";
 import { siteLocale, titleSeparator } from "@/lib/site";
@@ -248,6 +250,42 @@ const ActivityClusterRow = ({
   );
 };
 
+const ActivityVisitLine = ({
+  events,
+}: {
+  events: readonly ActivityEvent[];
+}) => {
+  const summary = summarizeActivityVisits(events);
+  if (!summary) {
+    return null;
+  }
+
+  const { opened } = summary;
+  const linkOpened =
+    opened !== null &&
+    !(opened.action === "watched" && opened.path.startsWith(VIDEO_PATH_PREFIX));
+
+  return (
+    <p className="mt-2 text-sm">
+      {formatActivityVisitLead(summary)}
+      {opened ? (
+        <>
+          {" "}
+          Most opened:{" "}
+          {linkOpened ? (
+            <ActivityLink href={opened.path} title={opened.title}>
+              {opened.title}
+            </ActivityLink>
+          ) : (
+            opened.title
+          )}
+          .
+        </>
+      ) : null}
+    </p>
+  );
+};
+
 const ActivityFeed = ({ initialEvents }: ActivityFeedProps) => {
   const { data, error } = useSWR<ActivityFeedResponse>(
     "/api/activity/feed",
@@ -316,8 +354,9 @@ const ActivityFeed = ({ initialEvents }: ActivityFeedProps) => {
   return (
     <div className="grid min-w-0 gap-10">
       <section aria-label="Recent visitor activity" className="min-w-0">
-        <div className="mb-3 flex items-baseline justify-between gap-4">
+        <div className="mb-3">
           <h2 className="font-redaction text-xl">Recent visits</h2>
+          <ActivityVisitLine events={events} />
         </div>
 
         {feedContent}
