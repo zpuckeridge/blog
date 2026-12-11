@@ -61,6 +61,8 @@ export interface RhythmBarChart {
   delta: string | null;
   empty: boolean;
   headline: string | null;
+  /** Extra sentence under the title. Only listening sets one. */
+  note: string | null;
   points: RhythmPoint[];
   scaleMin: number;
   sharedScale: boolean;
@@ -80,7 +82,6 @@ export interface RhythmStripRow {
 }
 
 export interface RhythmStripChart {
-  dates: string[];
   delta: string | null;
   empty: boolean;
   headline: string | null;
@@ -88,6 +89,10 @@ export interface RhythmStripChart {
 }
 
 export interface SleepNight {
+  /** Trailing 30-day mean of the wake fraction. Null until seven nights. */
+  averageEnd: number | null;
+  /** Trailing 30-day mean of the bedtime fraction. Null until seven nights. */
+  averageStart: number | null;
   date: string;
   end: number | null;
   label: string;
@@ -102,6 +107,7 @@ export interface SleepChart {
 }
 
 export interface WeekdayBar {
+  delta: string | null;
   height: number;
   label: string;
   peak: boolean;
@@ -131,12 +137,16 @@ export interface ActivityCharts {
   sleep: SleepChart;
   weekSteps: WeekShapeChart | null;
   weekWork: WeekShapeChart;
-  weight: RhythmBarChart;
   workouts: RhythmBarChart;
 }
 
+interface ChartListen {
+  artist?: string;
+  listenedAt: number;
+}
+
 interface ChartSource {
-  listens: readonly { listenedAt: number }[];
+  listens: readonly ChartListen[];
   rhythms: RhythmStore;
   status: StatusHistoryStore;
   todayIso?: string;
@@ -177,17 +187,6 @@ export const brisbaneWeekdayIndex = (isoDate: string): number => {
   const name = weekdayFormatter.format(new Date(`${isoDate}T12:00:00+10:00`));
   const index = WEEKDAY_NAMES.indexOf(name);
   return index === -1 ? 0 : index;
-};
-
-/** Length of the tick under a day. Mondays and the first of a month run longer. */
-export const chartDayNotch = (isoDate: string): number => {
-  if (isoDate.slice(8, 10) === "01") {
-    return 7;
-  }
-  if (brisbaneWeekdayIndex(isoDate) === 1) {
-    return 5;
-  }
-  return 2.5;
 };
 
 export const isBrisbaneWeekend = (isoDate: string): boolean => {
@@ -281,9 +280,6 @@ const formatOneDecimal = (value: number): string => {
 const formatMood = (mood: number): string =>
   `${formatOneDecimal(mood)} out of 5`;
 
-const formatWeight = (kilograms: number): string =>
-  `${formatOneDecimal(kilograms)} kg`;
-
 const formatDaysPerWeek = (rate: number): string => {
   const days = Math.round(rate * 7 * 10) / 10;
   const unit = days === 1 ? "day" : "days";
@@ -349,6 +345,16 @@ const formatCompactMinutes = (minutes: number): string => {
     minimumFractionDigits: digits,
   });
   return `${text} h`;
+};
+
+const signedCompactDuration = (deltaMinutes: number): string => {
+  const rounded = Math.round(deltaMinutes);
+  if (rounded === 0) {
+    return "0 m";
+  }
+
+  const sign = rounded > 0 ? "+" : "−";
+  return `${sign}${formatCompactMinutes(Math.abs(rounded))}`;
 };
 
 const trailingMean = (
@@ -482,7 +488,6 @@ const toStrip = (
   summary: RhythmBarChart,
   rows: { name: string; values: readonly (boolean | null)[] }[]
 ): RhythmStripChart => ({
-  dates: summary.points.map((point) => point.date),
   delta: summary.delta,
   empty: summary.empty,
   headline: summary.headline,
@@ -644,6 +649,7 @@ const buildSeriesChart = (input: SeriesInput): RhythmBarChart => {
       summary.mean === null
         ? loggedHeadline(logged)
         : formatValue(summary.mean),
+    note: null,
     points: input.dates.map((date, index) => ({
       bar: input.barValues[index] ?? null,
       compare: compare[index] ?? null,
@@ -744,12 +750,25 @@ export const sleepAxisFractions = (
   return { end, start };
 };
 
-const buildWeek = (
+interface WeekDeltaText {
+  compact: string;
+  label: string;
+}
+
+const durationDelta = (delta: number): WeekDeltaText => ({
+  compact: signedCompactDuration(delta),
+  label: signedDuration(delta),
+});
+
+const countDelta = (delta: number, unit: string): WeekDeltaText => {
+  const text = signedCount(delta, unit);
+  return { compact: text, label: text };
+};
+
+const weekdayMeans = (
   dates: readonly string[],
-  valueFor: (isoDate: string) => number | null,
-  formatValue: (value: number) => string,
-  titleFor: (label: string, value: number) => string
-): WeekShapeChart => {
+  valueFor: (isoDate: string) => number | null
+): (number | null)[] => {
   const byWeekday = Array.from({ length: 7 }, () => ({ count: 0, total: 0 }));
   for (const isoDate of dates) {
     const value = valueFor(isoDate);
@@ -765,23 +784,35 @@ const buildWeek = (
     bucket.total += value;
   }
 
-  const averages = WEEK_ORDER.map((weekday) => {
+  return WEEK_ORDER.map((weekday) => {
     const bucket = byWeekday[weekday];
     if (!bucket || bucket.count === 0) {
-      return 0;
+      return null;
     }
     return bucket.total / bucket.count;
   });
+};
+
+const buildWeek = (
+  dates: readonly string[],
+  previousDates: readonly string[],
+  valueFor: (isoDate: string) => number | null,
+  formatValue: (value: number) => string,
+  formatDelta: (delta: number) => WeekDeltaText,
+  titleFor: (label: string, value: number) => string
+): WeekShapeChart => {
+  const averages = weekdayMeans(dates, valueFor);
+  const earlier = weekdayMeans(previousDates, valueFor);
   let max = 0;
   for (const average of averages) {
-    if (average > max) {
+    if (average !== null && average > max) {
       max = average;
     }
   }
 
   let peakIndex = -1;
   for (const [index, average] of averages.entries()) {
-    if (average === max && max > 0) {
+    if (average !== null && average === max && max > 0) {
       peakIndex = index;
       break;
     }
@@ -789,18 +820,98 @@ const buildWeek = (
 
   return {
     days: WEEK_LABELS.map((label, index) => {
-      const average = averages[index] ?? 0;
+      const average = averages[index] ?? null;
+      const before = earlier[index] ?? null;
+      if (average === null || average <= 0) {
+        return {
+          delta: null,
+          height: 0,
+          label,
+          peak: false,
+          text: "–",
+          title: `${label}, no records`,
+        };
+      }
+
+      const delta = before === null ? null : formatDelta(average - before);
+      const title = titleFor(label, average);
       return {
+        delta: delta?.compact ?? null,
         height: max === 0 ? 0 : (average / max) * 100,
         label,
         peak: index === peakIndex,
-        text: average > 0 ? formatValue(average) : "–",
-        title: average > 0 ? titleFor(label, average) : `${label}, no records`,
+        text: formatValue(average),
+        title: delta === null ? title : `${title}. ${delta.label}`,
       };
     }),
     empty: max === 0,
     headline: peakIndex === -1 ? null : `Most on ${WEEK_NAMES[peakIndex]}`,
   };
+};
+
+const listeningArtistNote = (
+  listens: readonly ChartListen[],
+  todayIso: string
+): string | null => {
+  const window = new Set(
+    brisbaneDatesEnding(addBrisbaneDays(todayIso, -1), CHART_DAYS)
+  );
+  const counts = new Map<
+    string,
+    { count: number; latest: number; name: string }
+  >();
+  let total = 0;
+
+  for (const play of listens) {
+    const artist = play.artist?.trim();
+    if (!artist || !Number.isFinite(play.listenedAt)) {
+      continue;
+    }
+    const date = isoDateInBrisbane(play.listenedAt);
+    if (!window.has(date)) {
+      continue;
+    }
+
+    total += 1;
+    const key = artist.toLowerCase();
+    const existing = counts.get(key);
+    if (!existing) {
+      counts.set(key, { count: 1, latest: play.listenedAt, name: artist });
+      continue;
+    }
+
+    existing.count += 1;
+    if (play.listenedAt >= existing.latest) {
+      existing.latest = play.listenedAt;
+      existing.name = artist;
+    }
+  }
+
+  if (total === 0) {
+    return null;
+  }
+
+  let top: { count: number; latest: number; name: string } | null = null;
+  for (const entry of counts.values()) {
+    if (
+      !top ||
+      entry.count > top.count ||
+      (entry.count === top.count && entry.latest > top.latest)
+    ) {
+      top = entry;
+    }
+  }
+  if (!top) {
+    return null;
+  }
+  if (top.count === total) {
+    return `${top.name} is every play in 30 days.`;
+  }
+
+  const share = Math.round((top.count / total) * 100);
+  const shareText = share === 0 ? "under 1%" : `${share}%`;
+  const artists = counts.size.toLocaleString(siteLocale);
+  return `${artists} artists in 30 days. ${top.name} is ${shareText} of plays.`;
 };
 
 const playsByDate = (
@@ -842,39 +953,44 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
   const dates = historyDates.slice(-CHART_DAYS);
   const historyCompletedIndex = historyDates.length - 2;
   const completedIndex = CHART_DAYS - 2;
-  const weekDates = brisbaneDatesEnding(
-    addBrisbaneDays(todayIso, -1),
+  const yesterdayIso = addBrisbaneDays(todayIso, -1);
+  // Logs are written the next morning, so these charts end on yesterday.
+  const loggedHistoryDates = brisbaneDatesEnding(
+    yesterdayIso,
+    CHART_HISTORY_DAYS
+  );
+  const loggedDates = loggedHistoryDates.slice(-CHART_DAYS);
+  const loggedHistoryCompletedIndex = loggedHistoryDates.length - 1;
+  const loggedCompletedIndex = CHART_DAYS - 1;
+  const weekDates = brisbaneDatesEnding(yesterdayIso, WEEK_DAYS);
+  const previousWeekDates = brisbaneDatesEnding(
+    addBrisbaneDays(yesterdayIso, -WEEK_DAYS),
     WEEK_DAYS
   );
   const day = (isoDate: string): RhythmDay | undefined =>
     source.rhythms.days[isoDate];
 
-  const stepsHistory = historyDates.map((isoDate) =>
+  const stepsHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.steps)
   );
   const steps = chartTail(stepsHistory);
-  const workoutsHistory = historyDates.map((isoDate) =>
+  const workoutsHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.workoutMinutes)
   );
   const workouts = chartTail(workoutsHistory);
-  const waterHistory = historyDates.map((isoDate) =>
+  const waterHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.waterMl)
   );
   const water = chartTail(waterHistory);
-  const coffeesHistory = historyDates.map((isoDate) =>
+  const coffeesHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.coffees)
   );
   const coffees = chartTail(coffeesHistory);
-  const moodHistory = historyDates.map((isoDate) =>
+  const moodHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.mood)
   );
   const mood = chartTail(moodHistory);
-  const weightHistory = historyDates.map((isoDate) => {
-    const kilograms = day(isoDate)?.weightKg;
-    return typeof kilograms === "number" ? kilograms : null;
-  });
-  const weight = chartTail(weightHistory);
-  const alcoholHistory = historyDates.map((isoDate) => {
+  const alcoholHistory = loggedHistoryDates.map((isoDate) => {
     const drank = day(isoDate)?.alcohol;
     if (typeof drank !== "boolean") {
       return null;
@@ -882,7 +998,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     return drank ? 1 : 0;
   });
   const alcohol = chartTail(alcoholHistory);
-  const smokedHistory = historyDates.map((isoDate) => {
+  const smokedHistory = loggedHistoryDates.map((isoDate) => {
     const didSmoke = day(isoDate)?.smoked;
     if (typeof didSmoke !== "boolean") {
       return null;
@@ -898,13 +1014,13 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     return (drank ?? 0) > 0 || (didSmoke ?? 0) > 0 ? 1 : 0;
   });
   const vices = chartTail(vicesHistory);
-  const readingHistory = historyDates.map((isoDate) =>
+  const readingHistory = loggedHistoryDates.map((isoDate) =>
     numberOrNull(day(isoDate)?.readMinutes)
   );
   const reading = chartTail(readingHistory);
-  const inPerson = dates.map((isoDate) => day(isoDate)?.hungOutInPerson);
-  const online = dates.map((isoDate) => day(isoDate)?.hungOutOnline);
-  const withSomeoneHistory = historyDates.map((isoDate) => {
+  const inPerson = loggedDates.map((isoDate) => day(isoDate)?.hungOutInPerson);
+  const online = loggedDates.map((isoDate) => day(isoDate)?.hungOutOnline);
+  const withSomeoneHistory = loggedHistoryDates.map((isoDate) => {
     const person = day(isoDate)?.hungOutInPerson;
     const remote = day(isoDate)?.hungOutOnline;
     if (typeof person !== "boolean" && typeof remote !== "boolean") {
@@ -913,9 +1029,13 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     return person || remote ? 1 : 0;
   });
   const withSomeone = chartTail(withSomeoneHistory);
-  const sleepHistory = historyDates.map((isoDate) => sleepSpan(day(isoDate)));
+  const sleepHistory = loggedHistoryDates.map((isoDate) =>
+    sleepSpan(day(isoDate))
+  );
   const sleep = chartTail(sleepHistory);
-  const mealsHistory = historyDates.map((isoDate) => mealTally(day(isoDate)));
+  const mealsHistory = loggedHistoryDates.map((isoDate) =>
+    mealTally(day(isoDate))
+  );
   const meals = chartTail(mealsHistory);
   const sharesHistory = mealsHistory.map((tally) =>
     tally === null
@@ -980,9 +1100,9 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
 
   const movement = buildSeriesChart({
     barValues: steps,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     formatBar: formatSteps,
     formatBarDelta: (delta) => signedCount(delta, "steps"),
@@ -991,7 +1111,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     headline: "bars",
     labelFor: (index) => {
       const stepCount = steps[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (stepCount === null || stepCount === undefined) {
         return `${date}, no steps logged`;
       }
@@ -1002,15 +1122,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: stepsHistory,
-    ...summary,
   });
 
   const workoutsChart = buildSeriesChart({
     barValues: workouts,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     formatBar: (value) => `${formatHeatmapMinutesLabel(value)} working out`,
     formatBarDelta: signedDuration,
@@ -1019,7 +1139,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     headline: "bars",
     labelFor: (index) => {
       const minutes = workouts[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (minutes === null || minutes === undefined) {
         return `${date}, no workout logged`;
       }
@@ -1033,15 +1153,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: workoutsHistory,
-    ...summary,
   });
 
   const drinks = buildSeriesChart({
     barValues: water,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     formatBar: (value) => `${formatWater(value)} of water`,
     formatBarDelta: signedWater,
@@ -1050,7 +1170,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     headline: "bars",
     labelFor: (index) => {
       const waterMl = water[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (waterMl === null || waterMl === undefined) {
         return `${date}, no water logged`;
       }
@@ -1061,15 +1181,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: waterHistory,
-    ...summary,
   });
 
   const coffeeChart = buildSeriesChart({
     barValues: coffees,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     formatBar: (value) => `${formatCups(value)} of coffee`,
     formatBarDelta: (delta) => signedDecimal(delta, "cups"),
@@ -1078,7 +1198,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     headline: "bars",
     labelFor: (index) => {
       const cups = coffees[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (cups === null || cups === undefined) {
         return `${date}, no coffee logged`;
       }
@@ -1089,15 +1209,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: coffeesHistory,
-    ...summary,
   });
 
   const mealChart = buildSeriesChart({
     barValues: mealTotals,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: false,
     formatBar: (value) => `${Math.round(value)} meals`,
     formatBarDelta: (delta) => signedCount(delta, "meals"),
@@ -1107,7 +1227,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     healthy: meals.map((tally) => tally?.healthy ?? null),
     labelFor: (index) => {
       const tally = meals[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (!tally) {
         return `${date}, no meals logged`;
       }
@@ -1120,7 +1240,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     stacked: true,
     unhealthy: meals.map((tally) => tally?.unhealthy ?? null),
     summaryCompareValues: sharesHistory,
-    ...summary,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
   });
 
   const place = buildSeriesChart({
@@ -1251,6 +1371,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     summaryValues: playsHistory,
     ...summary,
   });
+  attention.note = listeningArtistNote(source.listens, todayIso);
 
   const afterTen = buildSeriesChart({
     barValues: late,
@@ -1287,9 +1408,9 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
 
   const moodChart = buildSeriesChart({
     barValues: mood,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     fixedScale: { max: 5, min: 1 },
     formatBar: formatMood,
@@ -1300,7 +1421,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     mark: "line",
     labelFor: (index) => {
       const score = mood[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (score === null || score === undefined) {
         return `${date}, no mood logged`;
       }
@@ -1311,45 +1432,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: moodHistory,
-    ...summary,
-  });
-
-  const weightChart = buildSeriesChart({
-    barValues: weight,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
-    drawBarAverage: true,
-    formatBar: formatWeight,
-    formatBarDelta: (delta) => signedDecimal(delta, "kg"),
-    formatCompare: formatWeight,
-    formatCompareDelta: (delta) => signedDecimal(delta, "kg"),
-    headline: "bars",
-    labelFor: (index) => {
-      const kilograms = weight[index];
-      const date = formatChartDay(dates[index] ?? "");
-      if (kilograms === null || kilograms === undefined) {
-        return `${date}, no weight logged`;
-      }
-      return `${date}, ${formatWeight(kilograms)}`;
-    },
-    quantizeBar: (value) => Math.round(value * 10) / 10,
-    quantizeCompare: (value) => Math.round(value * 10) / 10,
-    sharedScale: true,
-    smoothCompare: false,
-    stacked: false,
-    tightScale: true,
-    mark: "line",
-    summaryValues: weightHistory,
-    ...summary,
   });
 
   const vicesChart = buildSeriesChart({
     barValues: vices,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     fixedScale: { max: 1, min: 0 },
     formatBar: formatDaysPerWeek,
@@ -1360,7 +1451,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     labelFor: (index) => {
       const drank = alcohol[index];
       const didSmoke = smoked[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (
         (drank === null || drank === undefined) &&
         (didSmoke === null || didSmoke === undefined)
@@ -1381,15 +1472,15 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: vicesHistory,
-    ...summary,
   });
 
   const readingChart = buildSeriesChart({
     barValues: reading,
-    compareValues: dates.map(() => null),
-    completedIndex,
-    dates,
+    compareValues: loggedDates.map(() => null),
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: true,
     formatBar: (value) => `${formatHeatmapMinutesLabel(value)} reading`,
     formatBarDelta: signedDuration,
@@ -1398,7 +1489,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     headline: "bars",
     labelFor: (index) => {
       const minutes = reading[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (minutes === null || minutes === undefined) {
         return `${date}, no reading note`;
       }
@@ -1412,8 +1503,8 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     sharedScale: true,
     smoothCompare: false,
     stacked: false,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
     summaryValues: readingHistory,
-    ...summary,
   });
 
   const peopleChart = buildSeriesChart({
@@ -1424,8 +1515,8 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
       return (inPerson[index] ? 1 : 0) + (online[index] ? 1 : 0);
     }),
     compareValues: withSomeone,
-    completedIndex,
-    dates,
+    completedIndex: loggedCompletedIndex,
+    dates: loggedDates,
     drawBarAverage: false,
     fixedScale: { max: 2, min: 0 },
     formatBar: formatDaysPerWeek,
@@ -1437,7 +1528,7 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     labelFor: (index) => {
       const person = inPerson[index];
       const remote = online[index];
-      const date = formatChartDay(dates[index] ?? "");
+      const date = formatChartDay(loggedDates[index] ?? "");
       if (typeof person !== "boolean" && typeof remote !== "boolean") {
         return `${date}, no socialising logged`;
       }
@@ -1455,16 +1546,39 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     stacked: true,
     unhealthy: online.map((remote) => (remote ? 1 : null)),
     summaryCompareValues: withSomeoneHistory,
-    ...summary,
+    summaryCompletedIndex: loggedHistoryCompletedIndex,
   });
 
-  const nights: SleepNight[] = dates.map((isoDate, index) => {
+  const sleepFraction = (
+    span: (typeof sleepHistory)[number],
+    edge: "end" | "start"
+  ): number | null => {
+    if (!span) {
+      return null;
+    }
+    return sleepAxisFractions(span.bedAt, span.wokeAt)?.[edge] ?? null;
+  };
+  const averageStarts = chartTail(
+    meansThrough(
+      sleepHistory.map((span) => sleepFraction(span, "start")),
+      loggedHistoryCompletedIndex
+    )
+  );
+  const averageEnds = chartTail(
+    meansThrough(
+      sleepHistory.map((span) => sleepFraction(span, "end")),
+      loggedHistoryCompletedIndex
+    )
+  );
+  const nights: SleepNight[] = loggedDates.map((isoDate, index) => {
     const span = sleep[index];
     const fractions = span ? sleepAxisFractions(span.bedAt, span.wokeAt) : null;
     const label = span
       ? `${formatChartDay(isoDate)}, in bed ${formatClock(span.bedAt)} to ${formatClock(span.wokeAt)}`
       : `${formatChartDay(isoDate)}, no bed or wake time`;
     return {
+      averageEnd: averageEnds[index] ?? null,
+      averageStart: averageStarts[index] ?? null,
       date: isoDate,
       end: fractions?.end ?? null,
       label,
@@ -1473,26 +1587,25 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
   });
   const sleepSummary = meanAndDelta(
     inBedHistory,
-    historyCompletedIndex,
+    loggedHistoryCompletedIndex,
     Math.round
   );
   const sleepLogged = countNumbers(inBed);
 
-  const weekValue = (pick: (isoDate: string) => number | null) =>
-    buildWeek(
-      weekDates,
-      pick,
-      formatCompactMinutes,
-      (label, value) => `${label}, ${formatHeatmapMinutesLabel(value)}`
-    );
-
-  const weekWork = weekValue((isoDate) =>
-    workMinutesForWorkChart(isoDate, source.status.days[isoDate])
+  const weekWork = buildWeek(
+    weekDates,
+    previousWeekDates,
+    (isoDate) => workMinutesForWorkChart(isoDate, source.status.days[isoDate]),
+    formatCompactMinutes,
+    durationDelta,
+    (label, value) => `${label}, ${formatHeatmapMinutesLabel(value)}`
   );
   const weekSteps = buildWeek(
     weekDates,
+    previousWeekDates,
     (isoDate) => numberOrNull(source.rhythms.days[isoDate]?.steps),
     (value) => Math.round(value).toLocaleString(siteLocale),
+    (delta) => countDelta(delta, "steps"),
     (label, value) => `${label}, ${formatSteps(value)}`
   );
 
@@ -1533,7 +1646,6 @@ export const buildActivityCharts = (source: ChartSource): ActivityCharts => {
     home,
     place,
     reading: readingChart,
-    weight: weightChart,
     workouts: workoutsChart,
     sleep: {
       delta:

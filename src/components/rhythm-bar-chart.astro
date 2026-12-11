@@ -1,7 +1,6 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
-import { chartDayNotch } from "@/lib/rhythm-charts";
 import type { RhythmBarChart } from "@/lib/rhythm-charts";
 
 interface LegendItem {
@@ -78,24 +77,55 @@ const marks = chart.points.map((point, index) => {
   };
 });
 
-const segments = (key: "boundaryY" | "compareY" | "trendY" | "valueY"): string[] => {
-  const lines: string[] = [];
-  let current: string[] = [];
-  for (const mark of marks) {
+const segments = (
+  key: "boundaryY" | "compareY" | "trendY" | "valueY",
+  toEdges = false
+): string[] => {
+  const runs: { points: string[]; start: number }[] = [];
+  let points: string[] = [];
+  let start = -1;
+
+  const flush = () => {
+    if (points.length > 1 && start >= 0) {
+      runs.push({ points, start });
+    }
+    points = [];
+    start = -1;
+  };
+
+  for (const [index, mark] of marks.entries()) {
     const y = mark[key];
     if (y === null) {
-      if (current.length > 1) {
-        lines.push(current.join(" "));
-      }
-      current = [];
+      flush();
       continue;
     }
-    current.push(`${mark.cx.toFixed(2)},${y.toFixed(2)}`);
+    if (points.length === 0) {
+      start = index;
+    }
+    points.push(`${mark.cx.toFixed(2)},${y.toFixed(2)}`);
   }
-  if (current.length > 1) {
-    lines.push(current.join(" "));
-  }
-  return lines;
+  flush();
+
+  return runs.map((run, runIndex) => {
+    const drawn = [...run.points];
+    if (!toEdges) {
+      return drawn.join(" ");
+    }
+    // Hold the end values flat so the average meets the chart edges.
+    if (runIndex === 0 && run.start === 0) {
+      const y = drawn[0]?.split(",")[1];
+      if (y) {
+        drawn.unshift(`0.00,${y}`);
+      }
+    }
+    if (runIndex === runs.length - 1) {
+      const y = drawn.at(-1)?.split(",")[1];
+      if (y) {
+        drawn.push(`${WIDTH.toFixed(2)},${y}`);
+      }
+    }
+    return drawn.join(" ");
+  });
 };
 
 const areaRuns: { share: string }[] = [];
@@ -128,12 +158,6 @@ if (chart.mark === "area") {
 
 const splitStack = chart.stackPalette === "people";
 const placeStack = chart.stackPalette === "place";
-let bottomFill = "fill-foreground/75";
-if (placeStack) {
-  bottomFill = "fill-foreground/30";
-} else if (splitStack) {
-  bottomFill = "fill-foreground/70";
-}
 const topFill = placeStack || splitStack ? "fill-chart-2" : "fill-chart-5";
 const showAverage = chart.points.some((point) => point.trend !== null);
 const showCompare = chart.points.some((point) => point.compare !== null);
@@ -163,15 +187,19 @@ const visibleLegend = legend.filter((item) => {
   }
   return !chart.empty && chart.mark === "bars";
 });
-const described = chart.headline
-  ? `${title}. ${chart.headline}`
-  : `${title}. ${emptyLabel}`;
+const describedParts = [
+  title,
+  chart.headline ?? emptyLabel,
+  chart.empty ? null : chart.note,
+].filter((part): part is string => Boolean(part));
+const described = describedParts.join(". ");
 ---
 
 <RhythmChartFrame
   caption={caption}
   delta={chart.delta}
   headline={chart.headline}
+  note={chart.empty ? null : chart.note}
   title={title}
 >
   {
@@ -194,25 +222,6 @@ const described = chart.headline
           y2={baseline}
         />
         {
-          marks.map((mark, index) => {
-            const date = chart.points[index]?.date;
-            if (!date) {
-              return null;
-            }
-            return (
-              <line
-                class="stroke-border"
-                stroke-width="1"
-                vector-effect="non-scaling-stroke"
-                x1={mark.cx}
-                x2={mark.cx}
-                y1={baseline}
-                y2={baseline + chartDayNotch(date)}
-              />
-            );
-          })
-        }
-        {
           chart.mark === "area"
             ? areaRuns.map((run) => (
                 <path class="fill-foreground/30" d={run.share} />
@@ -226,7 +235,7 @@ const described = chart.headline
                   <>
                     {mark.healthyHeight > 0 ? (
                       <rect
-                        class={bottomFill}
+                        class="fill-foreground/50"
                         height={mark.healthyHeight}
                         width={mark.barWidth}
                         x={mark.x}
@@ -245,7 +254,7 @@ const described = chart.headline
                   </>
                 ) : mark.barHeight > 0 ? (
                   <rect
-                    class="fill-foreground/30"
+                    class="fill-foreground/50"
                     height={mark.barHeight}
                     width={mark.barWidth}
                     x={mark.x}
@@ -273,7 +282,7 @@ const described = chart.headline
           chart.mark === "line"
             ? segments("valueY").map((points) => (
                 <polyline
-                  class="pointer-events-none fill-none stroke-foreground"
+                  class="pointer-events-none fill-none stroke-foreground/70"
                   points={points}
                   stroke-linecap="round"
                   stroke-linejoin="round"
@@ -287,21 +296,6 @@ const described = chart.headline
           segments("compareY").map((points) => (
             <polyline
               class="pointer-events-none fill-none stroke-chart-2"
-              points={points}
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              stroke-width="1.5"
-              vector-effect="non-scaling-stroke"
-            />
-          ))
-        }
-        {
-          segments("trendY").map((points) => (
-            <polyline
-              class:list={[
-                "pointer-events-none fill-none",
-                chart.mark === "line" ? "stroke-muted-foreground" : "stroke-foreground",
-              ]}
               points={points}
               stroke-linecap="round"
               stroke-linejoin="round"
@@ -325,6 +319,28 @@ const described = chart.headline
             />
           ))
         }
+        {
+          segments("trendY", true).map((points) => (
+            <>
+              <polyline
+                class="pointer-events-none fill-none stroke-background"
+                points={points}
+                stroke-linecap="butt"
+                stroke-linejoin="round"
+                stroke-width="4"
+                vector-effect="non-scaling-stroke"
+              />
+              <polyline
+                class="pointer-events-none fill-none stroke-foreground/50 dark:stroke-white"
+                points={points}
+                stroke-linecap="butt"
+                stroke-linejoin="round"
+                stroke-width="1.5"
+                vector-effect="non-scaling-stroke"
+              />
+            </>
+          ))
+        }
       </svg>
     )
   }
@@ -340,13 +356,11 @@ const described = chart.headline
                   ? "h-px w-3"
                   : "size-2",
                 item.kind === "compare" && "bg-chart-2",
-                item.kind === "average" &&
-                  (chart.mark === "line" ? "bg-muted-foreground" : "bg-foreground"),
-                item.kind === "line" && "bg-foreground",
-                item.kind === "bar" && "bg-foreground/30",
-                item.kind === "healthy" &&
-                  (placeStack ? "bg-foreground/30" : "bg-foreground/75"),
-                item.kind === "inPerson" && "bg-foreground/70",
+                item.kind === "average" && "bg-foreground/50 dark:bg-white",
+                item.kind === "line" && "bg-foreground/70",
+                item.kind === "bar" && "bg-foreground/50",
+                item.kind === "healthy" && "bg-foreground/50",
+                item.kind === "inPerson" && "bg-foreground/50",
                 item.kind === "online" && "bg-chart-2",
                 item.kind === "other" && "bg-chart-2",
                 item.kind === "unhealthy" && "bg-chart-5",

@@ -1,7 +1,6 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
-import { chartDayNotch } from "@/lib/rhythm-charts";
 import type { SleepChart } from "@/lib/rhythm-charts";
 
 interface Props {
@@ -15,19 +14,23 @@ const WIDTH = 360;
 const HEIGHT = 148;
 const PAD_TOP = 10;
 const PAD_BOTTOM = 10;
-const LABEL_WIDTH = 36;
 const { caption, chart, emptyLabel, title } = Astro.props;
 const plotHeight = HEIGHT - PAD_TOP - PAD_BOTTOM;
-const plotWidth = WIDTH - LABEL_WIDTH;
 const count = Math.max(chart.nights.length, 1);
-const slot = plotWidth / count;
-const baseline = PAD_TOP + plotHeight;
+const slot = WIDTH / count;
 const ticks = [
   { at: 0, label: "6 pm" },
-  { at: 6 / 18, label: "12 am" },
-  { at: 12 / 18, label: "6 am" },
+  { at: 6 / 18, label: null },
+  { at: 12 / 18, label: null },
   { at: 1, label: "12 pm" },
-];
+].map((tick) => ({
+  ...tick,
+  top: ((PAD_TOP + tick.at * plotHeight) / HEIGHT) * 100,
+  y: PAD_TOP + tick.at * plotHeight,
+}));
+const axisLabels = ticks.filter(
+  (tick): tick is typeof tick & { label: string } => tick.label !== null
+);
 const described = chart.headline
   ? `${title}. ${chart.headline}`
   : `${title}. ${emptyLabel}`;
@@ -40,15 +43,66 @@ const nights = chart.nights.map((night, index) => {
   const y =
     night.start === null ? PAD_TOP : PAD_TOP + night.start * plotHeight;
   return {
-    cx: LABEL_WIDTH + index * slot + slot / 2,
     height,
     label: night.label,
-    notch: chartDayNotch(night.date),
     width: slot * 0.72,
-    x: LABEL_WIDTH + index * slot + slot * 0.14,
+    x: index * slot + slot * 0.14,
     y,
   };
 });
+
+const yFor = (fraction: number): number => PAD_TOP + fraction * plotHeight;
+
+const averageRuns = (key: "averageEnd" | "averageStart"): string[] => {
+  const runs: { points: string[]; start: number }[] = [];
+  let points: string[] = [];
+  let start = -1;
+  const flush = () => {
+    if (points.length > 1 && start >= 0) {
+      runs.push({ points, start });
+    }
+    points = [];
+    start = -1;
+  };
+
+  for (const [index, night] of chart.nights.entries()) {
+    const fraction = night[key];
+    if (fraction === null) {
+      flush();
+      continue;
+    }
+    if (points.length === 0) {
+      start = index;
+    }
+    const x = index * slot + slot / 2;
+    points.push(`${x.toFixed(2)},${yFor(fraction).toFixed(2)}`);
+  }
+  flush();
+
+  return runs.map((run, runIndex) => {
+    const drawn = [...run.points];
+    if (runIndex === 0 && run.start === 0) {
+      const y = drawn[0]?.split(",")[1];
+      if (y) {
+        drawn.unshift(`0.00,${y}`);
+      }
+    }
+    if (runIndex === runs.length - 1) {
+      const y = drawn.at(-1)?.split(",")[1];
+      if (y) {
+        drawn.push(`${WIDTH.toFixed(2)},${y}`);
+      }
+    }
+    return drawn.join(" ");
+  });
+};
+
+const averageLines = [
+  ...averageRuns("averageStart"),
+  ...averageRuns("averageEnd"),
+];
+
+const gridLines = ticks.map((tick) => tick.y);
 ---
 
 <RhythmChartFrame
@@ -61,65 +115,39 @@ const nights = chart.nights.map((night, index) => {
     chart.empty ? (
       <RhythmChartEmpty label={emptyLabel} variant="sleep" />
     ) : (
-      <svg
-        aria-label={described}
-        class="block h-auto w-full"
-        role="img"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
-      >
-        {
-          ticks.map((tick) => {
-            const y = Math.min(
-              HEIGHT - 6,
-              Math.max(8, PAD_TOP + tick.at * plotHeight)
-            );
-            return (
-              <>
-                <line
-                  class="stroke-border"
-                  stroke-width="1"
-                  vector-effect="non-scaling-stroke"
-                  x1={LABEL_WIDTH}
-                  x2={WIDTH}
-                  y1={PAD_TOP + tick.at * plotHeight}
-                  y2={PAD_TOP + tick.at * plotHeight}
-                />
-                <text
-                  class="fill-muted-foreground"
-                  dominant-baseline="middle"
-                  font-size="8"
-                  text-anchor="end"
-                  x={LABEL_WIDTH - 4}
-                  y={y}
-                >
-                  {tick.label}
-                </text>
-              </>
-            );
-          })
-        }
-        <line
-          class="stroke-border"
-          stroke-width="1"
-          vector-effect="non-scaling-stroke"
-          x1={LABEL_WIDTH}
-          x2={WIDTH}
-          y1={baseline}
-          y2={baseline}
-        />
-        {
-          nights.map((night) => (
-            <line
-              class="stroke-border"
-              stroke-width="1"
-              vector-effect="non-scaling-stroke"
-              x1={night.cx}
-              x2={night.cx}
-              y1={baseline}
-              y2={baseline + night.notch}
-            />
-          ))
-        }
+      <div>
+        <div class="relative">
+          {
+            axisLabels.map((tick) => (
+              <span
+                aria-hidden="true"
+                class="pointer-events-none absolute start-0 -translate-y-1/2 text-muted-foreground text-xs leading-none"
+                style={`inset-block-start: ${tick.top}%`}
+              >
+                {tick.label}
+              </span>
+            ))
+          }
+          <svg
+            aria-label={described}
+            class="block h-auto w-full"
+            role="img"
+            viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+          >
+          {
+            gridLines.map((y) => (
+              <line
+                class="stroke-border"
+                stroke-linecap="butt"
+                stroke-width="1"
+                vector-effect="non-scaling-stroke"
+                x1="0"
+                x2={WIDTH}
+                y1={y}
+                y2={y}
+              />
+            ))
+          }
         {
           nights.map((night) => (
             <>
@@ -146,7 +174,44 @@ const nights = chart.nights.map((night, index) => {
             </>
           ))
         }
-      </svg>
+        {
+          averageLines.map((points) => (
+            <>
+              <polyline
+                class="pointer-events-none fill-none stroke-background"
+                points={points}
+                stroke-linecap="butt"
+                stroke-linejoin="round"
+                stroke-width="4"
+                vector-effect="non-scaling-stroke"
+              />
+              <polyline
+                class="pointer-events-none fill-none stroke-foreground/50 dark:stroke-white"
+                points={points}
+                stroke-linecap="butt"
+                stroke-linejoin="round"
+                stroke-width="1.5"
+                vector-effect="non-scaling-stroke"
+              />
+            </>
+          ))
+        }
+          </svg>
+        </div>
+        {
+          averageLines.length > 0 ? (
+            <ul class="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground text-xs">
+              <li class="flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  class="h-px w-3 bg-foreground/50 dark:bg-white"
+                />
+                30-day average
+              </li>
+            </ul>
+          ) : null
+        }
+      </div>
     )
   }
 </RhythmChartFrame>

@@ -15,15 +15,15 @@ const { charts } = Astro.props;
 
 <section aria-label="Daily rhythms" class="min-w-0 space-y-10" data-rhythm-charts>
     <div class="flex items-center gap-1">
-      <h2 class="font-redaction text-black text-xl dark:text-white">Rhythms</h2>
+      <h2 class="font-redaction text-black text-lg dark:text-white">Rhythms</h2>
       <ChartInfo
         label="About these charts"
-        text="The last 30 days, including today. Each figure is a 30-day average through yesterday, so a partial day does not move it. Δ compares that average with the one from 30 days earlier."
+        text="Logs cover the last 30 days through yesterday. Time at work, time at home, and listening also show today. Each figure is a 30-day average through yesterday, so a partial day does not move it. Δ compares that average with the one from 30 days earlier."
       />
     </div>
 
   <SleepWindowChart
-    caption="Each mark runs from getting into bed to getting up, on the morning of waking. The figure is how long that window was."
+    caption="Each mark runs from getting into bed to getting up, on the morning of waking. The lines are the 30-day average bedtime and wake time. The figure is how long that window was."
     chart={charts.sleep}
     emptyLabel="No bed or wake times yet."
     title="Sleep"
@@ -49,7 +49,7 @@ const { charts } = Astro.props;
     title="Meals"
   />
   <RhythmBarChart
-    caption="A mark from 1 to 5. 1 is low and 5 is high. The faint line is the 30-day average."
+    caption="A mark from 1 to 5. 1 is low and 5 is high. The line is the 30-day average."
     chart={charts.mood}
     emptyLabel="No mood yet."
     legend={[
@@ -57,16 +57,6 @@ const { charts } = Astro.props;
       { kind: "average", label: "30-day average" },
     ]}
     title="Mood"
-  />
-  <RhythmBarChart
-    caption="Kilograms. The scale fits the days on the chart, so a small change stays visible."
-    chart={charts.weight}
-    emptyLabel="No weight yet."
-    legend={[
-      { kind: "line", label: "Weight" },
-      { kind: "average", label: "30-day average" },
-    ]}
-    title="Weight"
   />
   <div class="flex flex-col gap-4">
     <RhythmStrip
@@ -115,7 +105,7 @@ const { charts } = Astro.props;
     title="At home"
   />
   <RhythmBarChart
-    caption="Plays from Apple Music. A day inside this history with no plays is a zero."
+    caption="Plays from Apple Music. A day inside this history with no plays is a zero. The sentence counts artists over the 30 days through yesterday."
     chart={charts.attention}
     emptyLabel="No listening history yet."
     legend={[
@@ -129,7 +119,7 @@ const { charts } = Astro.props;
         <h3 class="font-normal text-muted-foreground text-sm">Weekdays</h3>
         <ChartInfo
           label="About weekdays"
-          text="The average for each weekday over the last 30 days, through yesterday."
+          text="The average for each weekday over the last 30 days, through yesterday. Δ compares that average with the same weekday in the 30 days before."
         />
       </div>
     <WeekShapeChart

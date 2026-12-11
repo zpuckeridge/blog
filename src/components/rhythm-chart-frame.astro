@@ -5,10 +5,11 @@ interface Props {
   caption: string;
   delta: string | null;
   headline: string | null;
+  note?: string | null;
   title: string;
 }
 
-const { caption, delta, headline, title } = Astro.props;
+const { caption, delta, headline, note = null, title } = Astro.props;
 const chartId = title.toLowerCase().replaceAll(" ", "-");
 const figureParts = [headline, delta].filter(
   (part): part is string => typeof part === "string" && part.length > 0
@@ -32,5 +33,6 @@ const figure = figureParts.length > 0 ? figureParts.join(" · ") : null;
       ) : null
     }
   </div>
+  {note ? <p class="text-sm">{note}</p> : null}
   <slot />
 </section>

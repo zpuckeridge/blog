@@ -34,11 +34,9 @@ describe("dev activity seed", () => {
     assert.match(charts.afterTen.headline ?? "", /after 10 pm/u);
     assert.match(charts.weekWork.headline ?? "", /Most on/u);
     assert.equal(charts.mood.empty, false);
-    assert.equal(charts.weight.empty, false);
     assert.equal(charts.vices.empty, false);
     assert.equal(charts.reading.empty, false);
     assert.equal(charts.people.empty, false);
-    assert.match(charts.weight.headline ?? "", /kg/u);
     assert.match(charts.vices.headline ?? "", /a week/u);
   });
 });

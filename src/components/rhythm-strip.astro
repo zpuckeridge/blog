@@ -1,7 +1,6 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
-import { chartDayNotch } from "@/lib/rhythm-charts";
 import type { RhythmStripChart } from "@/lib/rhythm-charts";
 
 interface Props {
@@ -45,7 +44,7 @@ const { caption, chart, emptyLabel, title } = Astro.props;
                     aria-label={cell.title}
                     class:list={[
                       "h-2 min-w-0 flex-1",
-                      cell.state === "on" && "bg-foreground/80",
+                      cell.state === "on" && "bg-foreground/50",
                       cell.state === "off" && "bg-foreground/15",
                     ]}
                     data-label={cell.title}
@@ -56,25 +55,6 @@ const { caption, chart, emptyLabel, title } = Astro.props;
             </div>
           ))
         }
-        <div aria-hidden="true" class="flex min-w-0 items-center gap-2">
-          {
-            chart.rows.length > 1 ? <span class="w-16 shrink-0" /> : null
-          }
-          <div class="flex min-w-0 flex-1 items-start gap-px">
-            {
-              chart.dates.map((date) => (
-                <span class="flex min-w-0 flex-1 justify-center">
-                  <span
-                    class:list={[
-                      "w-px bg-border",
-                      chartDayNotch(date) > 4 ? "h-1.5" : "h-0.5",
-                    ]}
-                  />
-                </span>
-              ))
-            }
-          </div>
-        </div>
       </div>
     )
   }

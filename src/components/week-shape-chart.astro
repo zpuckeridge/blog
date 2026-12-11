@@ -9,6 +9,7 @@ interface Props {
 }
 
 const { chart, emptyLabel, title } = Astro.props;
+const showDeltas = chart.days.some((day) => day.delta !== null);
 ---
 
 <div class="min-w-0 space-y-2">
@@ -36,13 +37,20 @@ const { chart, emptyLabel, title } = Astro.props;
                 <div
                   class:list={[
                     "w-full",
-                    day.peak ? "bg-foreground/80" : "bg-foreground/25",
+                    day.peak ? "bg-foreground/70" : "bg-foreground/50",
                   ]}
                   data-chart-bar
                   style={`height: ${day.height}%`}
                 />
               </div>
               <p class="text-center text-xs tabular-nums">{day.text}</p>
+              {
+                showDeltas ? (
+                  <p class="min-h-4 text-center text-xs tabular-nums leading-4 whitespace-nowrap">
+                    {day.delta ?? "\u00a0"}
+                  </p>
+                ) : null
+              }
               <p class="text-center text-muted-foreground text-xs">{day.label}</p>
             </div>
           ))
