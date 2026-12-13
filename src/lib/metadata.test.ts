@@ -25,9 +25,9 @@ describe("formatPageTitle", () => {
     );
     assert.equal(
       formatPageTitle(
-        "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane"
+        "Zacchary Puckeridge — Web Developer & Generalist, Brisbane"
       ),
-      "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane"
+      "Zacchary Puckeridge — Web Developer & Generalist, Brisbane"
     );
   });
 });
@@ -38,8 +38,7 @@ describe("createPageMetadata", () => {
       description:
         "Self-taught Web Developer & Generalist in Brisbane. IT Operations Lead at Star Compass and Haddon Institute; also runs obambulo studio.",
       path: "/",
-      title:
-        "Zacchary Puckeridge — Self-taught Web Developer & Generalist, Brisbane",
+      title: "Zacchary Puckeridge — Web Developer & Generalist, Brisbane",
     });
     const image = Array.isArray(meta.openGraph?.images)
       ? meta.openGraph.images[0]
