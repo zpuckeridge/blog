@@ -8,6 +8,7 @@ const ContributionsGraphSkeleton = () => (
     aria-label="Loading contribution graph"
     className="w-full space-y-2"
     data-contributions-graph-skeleton
+    role="status"
   >
     <div className="flex justify-end gap-[4px] overflow-hidden">
       {Array.from({ length: WEEK_COLUMNS }, (_, weekIndex) => (
