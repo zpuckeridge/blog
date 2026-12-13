@@ -7,6 +7,7 @@ export const REMOVED_TIMELINE_POST_SLUGS = new Set([
   "monitor-windows-with-grafana-and-prometheus",
   "react-based-age-calculator",
   "resize-a-proxmox-virtual-machine",
+  "work-life-balance",
 ]);
 
 /** Tag listing pages that are permanently gone. */
