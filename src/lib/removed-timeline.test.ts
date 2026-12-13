@@ -40,6 +40,7 @@ describe("removed timeline", () => {
       isRemovedTimelinePostSlug("resize-a-proxmox-virtual-machine"),
       true
     );
+    assert.equal(isRemovedTimelinePostSlug("work-life-balance"), true);
     assert.equal(isRemovedTimelineTagSlug("technical"), true);
     assert.equal(
       isRemovedTimelinePostSlug("ive-been-inspired-by-a-goofy-movie"),
@@ -55,6 +56,7 @@ describe("removed timeline", () => {
       true
     );
     assert.equal(isGoneTimelinePath("/timeline/tag/technical"), true);
+    assert.equal(isGoneTimelinePath("/timeline/work-life-balance"), true);
     assert.equal(isGoneTimelinePath("/timeline/unknown-post"), false);
     assert.equal(isGoneTimelinePath("/timeline/tag/art"), false);
   });
@@ -66,7 +68,7 @@ describe("removed timeline", () => {
       ),
       undefined
     );
-    assert.equal(removedTimelinePaths().length, 4);
+    assert.equal(removedTimelinePaths().length, 5);
   });
 
   it("filters removed posts and tag pages from public listings", () => {
