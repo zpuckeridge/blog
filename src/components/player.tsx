@@ -13,9 +13,112 @@ import {
   muxEmbedDataset,
   VIDEO_ACCENT,
 } from "@/lib/videojs-player";
-import { youtubeEmbedUrl } from "@/lib/youtube-facade";
+import {
+  youtubeEmbedUrl,
+  youtubeFacadeDataset,
+  youtubeIframeProps,
+  youtubePlayLabel,
+  youtubeThumbnailUrl,
+} from "@/lib/youtube-facade";
 
 const playerShell = "relative aspect-[16/9] w-full shrink-0 overflow-hidden";
+
+const YoutubePlayOverlay = () => (
+  <span
+    aria-hidden
+    className="pointer-events-none absolute inset-0 grid place-items-center bg-black/15 transition-colors duration-200 group-hover:bg-black/25 group-focus-visible:bg-black/25"
+  >
+    <span className="grid size-14 place-items-center rounded-full bg-white/95 text-neutral-950 shadow-sm ring-1 ring-black/10 dark:bg-neutral-950/95 dark:text-white dark:ring-white/15">
+      <svg
+        aria-hidden
+        className="ml-0.5 size-6"
+        viewBox="0 0 24 24"
+        fill="currentColor"
+      >
+        <path d="M8 5.14v14.72a1 1 0 0 0 1.5.86l11.04-6.36a1 1 0 0 0 0-1.72L9.5 4.28A1 1 0 0 0 8 5.14Z" />
+      </svg>
+    </span>
+  </span>
+);
+
+const YoutubeIframe = ({ src, title }: { src: string; title: string }) => {
+  const iframe = youtubeIframeProps(title, src);
+  return (
+    // oxlint-disable-next-line react/iframe-missing-sandbox, react-doctor/iframe-missing-sandbox -- third-party embeds need the same capabilities as the YouTube player
+    <iframe
+      allow={iframe.allow}
+      allowFullScreen={iframe.allowFullScreen}
+      className={iframe.className}
+      referrerPolicy={iframe.referrerPolicy}
+      src={iframe.src}
+      title={iframe.title}
+    />
+  );
+};
+
+const YoutubeFacade = ({
+  className,
+  deferred,
+  onActivate,
+  title,
+  videoId,
+}: {
+  className?: string;
+  deferred?: boolean;
+  onActivate?: () => void;
+  title: string;
+  videoId: string;
+}) => {
+  const thumbnail = youtubeThumbnailUrl(videoId);
+  if (!thumbnail) {
+    return null;
+  }
+
+  const label = youtubePlayLabel(title);
+
+  return (
+    <div
+      className={cn(playerShell, className)}
+      {...youtubeFacadeDataset(videoId, title, deferred)}
+    >
+      <button
+        aria-label={label}
+        className="group absolute inset-0 size-full cursor-pointer border-0 bg-neutral-950 p-0 text-left"
+        onClick={onActivate}
+        type="button"
+      >
+        <img
+          alt=""
+          className="absolute inset-0 size-full object-cover"
+          decoding="async"
+          height={360}
+          loading="lazy"
+          src={thumbnail}
+          width={640}
+        />
+        <YoutubePlayOverlay />
+      </button>
+    </div>
+  );
+};
+
+/** Placeholder upgraded by `initPostEnhancements` on timeline posts. */
+export const DeferredYoutubeFrame = ({
+  className,
+  title,
+  videoId,
+}: {
+  className?: string;
+  title: string;
+  videoId: string;
+}) => (
+  <YoutubeFacade
+    className={className}
+    deferred
+    title={title}
+    videoId={videoId}
+  />
+);
 
 const YoutubeEmbed = ({
   className,
@@ -26,20 +129,36 @@ const YoutubeEmbed = ({
   title: string;
   videoId: string;
 }) => {
-  const src = youtubeEmbedUrl(videoId);
-  if (!src) {
-    return null;
+  const shellRef = useRef<HTMLDivElement>(null);
+  const [active, setActive] = useState(false);
+  const src = youtubeEmbedUrl(videoId, { autoplay: true });
+
+  useEffect(() => {
+    const shell = shellRef.current?.closest<HTMLElement>(
+      "[data-youtube-facade]"
+    );
+    if (shell?.dataset.youtubeActivated === "true") {
+      setActive(true);
+    }
+  }, []);
+
+  if (active && src) {
+    return (
+      <div className={cn(playerShell, className)} ref={shellRef}>
+        <YoutubeIframe src={src} title={title} />
+      </div>
+    );
   }
 
   return (
-    <div className={cn(playerShell, className)}>
-      <iframe
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
-        allowFullScreen
-        className="absolute inset-0 size-full border-0"
-        referrerPolicy="strict-origin-when-cross-origin"
-        src={src}
+    <div ref={shellRef}>
+      <YoutubeFacade
+        className={className}
+        onActivate={() => {
+          setActive(true);
+        }}
         title={title}
+        videoId={videoId}
       />
     </div>
   );
@@ -174,6 +293,16 @@ const Player = ({
   const youtubeId = extractYoutubeVideoId(src);
 
   if (youtubeId) {
+    if (deferMux) {
+      return (
+        <DeferredYoutubeFrame
+          className={className}
+          title={title}
+          videoId={youtubeId}
+        />
+      );
+    }
+
     return (
       <YoutubeEmbed className={className} title={title} videoId={youtubeId} />
     );

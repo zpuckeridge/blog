@@ -6,6 +6,7 @@ import {
   mountMuxEmbed,
   muxEmbedDataset,
 } from "@/lib/videojs-player";
+import { wireYoutubeFacades } from "@/lib/youtube-facade";
 
 const stringAttr = (value: string | null): string | null => {
   const trimmed = value?.trim() ?? "";
@@ -152,6 +153,7 @@ const observeMuxPlayers = (): void => {
 };
 
 export const initPostEnhancements = (): void => {
+  wireYoutubeFacades();
   observeMuxPlayers();
   watchHeadingArrival();
 };
