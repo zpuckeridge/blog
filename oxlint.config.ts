@@ -24,5 +24,12 @@ export default defineConfig({
         "react/iframe-missing-sandbox": "off",
       },
     },
+    {
+      files: ["src/components/contributions-graph-skeleton.tsx"],
+      rules: {
+        // Block-level skeleton layout; <output> is phrasing-only and cannot wrap the heatmap grid.
+        "jsx_a11y/prefer-tag-over-role": "off",
+      },
+    },
   ],
 });
