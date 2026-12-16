@@ -1,6 +1,7 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
+import { extendRunsToEdges } from "@/lib/chart-line";
 import type { RhythmBarChart } from "@/lib/rhythm-charts";
 
 interface LegendItem {
@@ -81,51 +82,32 @@ const segments = (
   key: "boundaryY" | "compareY" | "trendY" | "valueY",
   toEdges = false
 ): string[] => {
-  const runs: { points: string[]; start: number }[] = [];
+  const runs: string[][] = [];
   let points: string[] = [];
-  let start = -1;
 
   const flush = () => {
-    if (points.length > 1 && start >= 0) {
-      runs.push({ points, start });
+    if (points.length > 1) {
+      runs.push(points);
     }
     points = [];
-    start = -1;
   };
 
-  for (const [index, mark] of marks.entries()) {
+  for (const mark of marks) {
     const y = mark[key];
     if (y === null) {
       flush();
       continue;
     }
-    if (points.length === 0) {
-      start = index;
-    }
     points.push(`${mark.cx.toFixed(2)},${y.toFixed(2)}`);
   }
   flush();
 
-  return runs.map((run, runIndex) => {
-    const drawn = [...run.points];
-    if (!toEdges) {
-      return drawn.join(" ");
-    }
-    // Hold the end values flat so the average meets the chart edges.
-    if (runIndex === 0 && run.start === 0) {
-      const y = drawn[0]?.split(",")[1];
-      if (y) {
-        drawn.unshift(`0.00,${y}`);
-      }
-    }
-    if (runIndex === runs.length - 1) {
-      const y = drawn.at(-1)?.split(",")[1];
-      if (y) {
-        drawn.push(`${WIDTH.toFixed(2)},${y}`);
-      }
-    }
-    return drawn.join(" ");
-  });
+  if (!toEdges) {
+    return runs.map((run) => run.join(" "));
+  }
+  // The trailing mean can begin after the first day. Hold that value flat
+  // so the average still meets the left edge.
+  return extendRunsToEdges(runs, WIDTH);
 };
 
 const areaRuns: { share: string }[] = [];

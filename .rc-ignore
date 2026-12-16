@@ -1,0 +1,1 @@
+React Doctor | dist/server/chunks/apple-music-developer-token_*.mjs.map react-doctor/artifact-secret-leak | Gitignored server sourcemap. The match is the PEM header strip strings in src/lib/apple-music-developer-token.ts sourcesContent, not a private key or a JWT. A tree with no dist scores 100.

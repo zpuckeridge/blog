@@ -1,6 +1,7 @@
 ---
 import RhythmChartEmpty from "@/components/rhythm-chart-empty.astro";
 import RhythmChartFrame from "@/components/rhythm-chart-frame.astro";
+import { extendRunsToEdges } from "@/lib/chart-line";
 import type { SleepChart } from "@/lib/rhythm-charts";
 
 interface Props {
@@ -54,15 +55,13 @@ const nights = chart.nights.map((night, index) => {
 const yFor = (fraction: number): number => PAD_TOP + fraction * plotHeight;
 
 const averageRuns = (key: "averageEnd" | "averageStart"): string[] => {
-  const runs: { points: string[]; start: number }[] = [];
+  const runs: string[][] = [];
   let points: string[] = [];
-  let start = -1;
   const flush = () => {
-    if (points.length > 1 && start >= 0) {
-      runs.push({ points, start });
+    if (points.length > 1) {
+      runs.push(points);
     }
     points = [];
-    start = -1;
   };
 
   for (const [index, night] of chart.nights.entries()) {
@@ -71,30 +70,14 @@ const averageRuns = (key: "averageEnd" | "averageStart"): string[] => {
       flush();
       continue;
     }
-    if (points.length === 0) {
-      start = index;
-    }
     const x = index * slot + slot / 2;
     points.push(`${x.toFixed(2)},${yFor(fraction).toFixed(2)}`);
   }
   flush();
 
-  return runs.map((run, runIndex) => {
-    const drawn = [...run.points];
-    if (runIndex === 0 && run.start === 0) {
-      const y = drawn[0]?.split(",")[1];
-      if (y) {
-        drawn.unshift(`0.00,${y}`);
-      }
-    }
-    if (runIndex === runs.length - 1) {
-      const y = drawn.at(-1)?.split(",")[1];
-      if (y) {
-        drawn.push(`${WIDTH.toFixed(2)},${y}`);
-      }
-    }
-    return drawn.join(" ");
-  });
+  // The trailing mean can begin after the first night. Hold that value flat
+  // so the average still meets the left edge.
+  return extendRunsToEdges(runs, WIDTH);
 };
 
 const averageLines = [
