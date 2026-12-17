@@ -1,8 +1,7 @@
 ---
 name: review-and-check
 description: >-
-  Alias for /rc. Read and follow the rc skill. There is no separate
-  review-and-check workflow. Always fix all issues, then commit and push.
+  Alias for /rc. Read and follow the rc skill. There is no separate review-and-check workflow. Always fix all issues, then commit and push.
 disable-model-invocation: true
 ---
 

@@ -1,11 +1,7 @@
 ---
 name: rc
 description: >-
-  Kick off Bugbot, security review, UI Smells (when UI changed) and project
-  checks together, fix as findings arrive (up to 8 disjoint-file
-  subagents), one parallel verification pass, pre-commit safety, then
-  commit and push. Always fix, commit and push; the user never needs to
-  ask. /review-and-check is an alias for this.
+  Kick off Bugbot and security review (Grok 4.7 High Fast), UI Smells (when UI changed) and project checks together, fix as findings arrive (mechanical fixes in the parent; up to 8 disjoint-file Composer 2.5 Fast subagents), reuse a cached baseline, then one verification pass (skipped when the tree is unchanged, otherwise scoped to the fix diff), pre-commit safety, then commit and push. Always fix, commit and push; the user never needs to ask. /review-and-check is an alias for this.
 disable-model-invocation: true
 ---
 

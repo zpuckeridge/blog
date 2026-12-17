@@ -1,13 +1,7 @@
 ---
 name: rc
 description: >-
-  Kick off Bugbot, security review, a ui-smells review (when UI changed) and
-  project checks together, split check parts and run them concurrently,
-  start fixes as findings arrive (up to 8 disjoint-file subagents), one
-  parallel verification pass, pre-commit safety checks, then commit and
-  push. Installs missing gate tools. Always fix, commit and push; the user
-  never needs to ask. Use for /rc or pre-merge cleanup. /review-and-check is
-  an alias for this skill.
+  Kick off Bugbot and security review (Grok 4.7 High Fast), a ui-smells review (when UI changed) and project checks together, split check parts and run them concurrently, start fixes as findings arrive (mechanical fixes in the parent; up to 8 disjoint-file Composer 2.5 Fast subagents for the rest), reuse a cached baseline, then one verification pass (skipped when the tree is unchanged, otherwise scoped to the fix diff), pre-commit safety checks, then commit and push. Installs missing gate tools. Always fix, commit and push; the user never needs to ask. Use for /rc or pre-merge cleanup. /review-and-check is an alias for this skill.
 disable-model-invocation: true
 ---
 
@@ -31,7 +25,17 @@ Run on the **active workspace repo root**. Do not delay launching Bugbot or secu
 
 The gate covers the **whole tree**, including issues that already existed at the merge-base. Anything less is failure. Do not accept "mostly green". Passing the gate and then stopping before commit and push is also failure, unless `$ARGUMENTS` says `no commit`.
 
-Go fast without weakening the gate: run independent work in parallel, start fixing as soon as a finding arrives, do not repeat a check that already passed unless a later fix could have broken it, and do not wait on remote CI.
+Go fast without weakening the gate: run independent work in parallel, start fixing as soon as a finding arrives, apply mechanical fixes in the parent, reuse a cached baseline, skip a second review when the tree is unchanged, scope verification to the fix diff when it has changed, do not repeat a check that already passed unless a later fix could have broken it, and do not wait on remote CI.
+
+**Timings.** Note the wall-clock time (`date +%s`) when the run starts, and when each of these starts and ends: prepare/baseline, each review stream, checks, each fix wave, verification, and pre-commit safety. §5 reports the elapsed seconds. Measure them. Do not estimate, and do not write the timings into the repo.
+
+## Models (always)
+
+- **Bugbot and security review** (§1 and the §3 verification pass): **Grok 4.7 High Fast**.
+- **Fix subagents** (§2, and any fixes after §3): **Composer 2.5 Fast**, up to 8 at once, each on its own files. Mechanical fixes stay in the parent (§2) and have no model.
+- **UI Smells review:** unchanged (no model set here).
+
+Pass the model in each subagent's `model` field, using the exact id that the subagent tool's model list shows for that name. If that model isn't offered in this session, say so in the §5 recap and use the closest available model. Never silently swap models.
 
 ## Arguments
 
@@ -59,7 +63,18 @@ Do this in the parent, in parallel with launching §1 — never as a serial prel
   - Add or extend `scripts.check` so it runs Ultracite and, in React repos, React Doctor. If there is no `check` script, create one from the repo's existing lint, typecheck, test and build scripts plus these tools.
   - Start the C parts for these tools once the install finishes. The install changes get their own commit in §4 (e.g. `build(rc): add ultracite and react doctor`).
 - **`.rc-ignore`:** if the repo root has one, read it. Each entry is one known false positive: source, location or pattern, and reason. Pass it to every reviewer and use it in triage, so listed findings are dropped without re-investigating.
-- **Baseline:** unless `full`, create a detached worktree of the merge-base (`git worktree add --detach <tmp> <merge-base>`) and run the check parts there cheaply (reuse `node_modules` by symlink when the lockfile matches, otherwise install in the background). Run this alongside §1, never blocking it. Record each baseline error and warning by file, rule and message. Remove the worktree when done. If the baseline cannot run, say so and treat every issue as introduced.
+- **Baseline.** Unless `full`, keep the introduced / pre-existing split for the origin column and the §5 recap. The split does not decide what gets fixed, and it does not block §1 or §2.
+
+  Cache the result and reuse it when the key matches. Write the cache to the path printed by `git rev-parse --git-path rc-baseline-cache.json` (inside the git directory, so it is never committed). Do not put the cache in the worktree.
+
+  Key the cache by the merge-base commit and everything else that changes the result:
+  - the lockfile blob the baseline run uses (`git rev-parse <merge-base>:<lockfile>` when that commit has one; record which lockfile)
+  - `bun --version` and the versions of Ultracite, Biome, TypeScript and React Doctor that the baseline actually runs (omit React Doctor when it is not part of the gate)
+  - the exact check-part commands run for the baseline
+
+  Store the list of baseline errors and warnings (file, rule and message), including an empty list. Look up the cache before creating a worktree. When the current lockfile blob equals the merge-base lockfile blob, read the tool versions from the current install and compare the full key. When the blobs differ, reuse a stored entry whose merge-base, lockfile blob, bun version and check commands match; those stored tool versions are the ones that lockfile installed. If an install then reports different tool versions, the key missed: run the checks and replace the cache.
+
+  On a key match, reuse that list and do not create a worktree. On a miss, create a detached worktree of the merge-base (`git worktree add --detach <tmp> <merge-base>`) and run the check parts there cheaply (reuse `node_modules` by symlink when the lockfile matches, otherwise install in the background). Run this alongside §1, never blocking it. Write the cache, then remove the worktree. If the baseline cannot run and the cache misses, say so and treat every issue as introduced.
 
 ## 1. Kick off everything at once
 
@@ -67,12 +82,14 @@ In the **same turn**, start all of the following together (or only the stream na
 
 | #   | Work                | How                                                                                                                                                                           |
 | --- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A   | Bugbot              | Subagent `bugbot`, `description: Bugbot`                                                                                                                                      |
-| B   | Security review     | Subagent `security-review`, `description: Security Review`                                                                                                                    |
+| A   | Bugbot              | Subagent `bugbot`, `description: Bugbot`, model Grok 4.7 High Fast                                                                                                            |
+| B   | Security review     | Subagent `security-review`, `description: Security Review`, model Grok 4.7 High Fast                                                                                          |
 | C   | Project check parts | Run **in the parent** as parallel Shell commands. Do **not** wrap them in a subagent, and do **not** also run `bun run check` if you are already running its parts.           |
 | D   | UI Smells review    | Only when the diff touches `.tsx`, `.jsx`, `.vue`, `.svelte`, CSS (`.css`, `.scss`, Tailwind config) or user-facing copy. Subagent `generalPurpose`, `description: UI Smells` |
 
 Add `Known false positives: <.rc-ignore entries>` to each reviewer prompt's custom instructions when `.rc-ignore` exists.
+
+**Tree fingerprint.** When the §1 reviewers launch, record the tree they are reviewing so §3 can compare it. Record `git rev-parse HEAD`, the output of `git stash create` (empty means no staged or unstaged tracked edits; the command does not change the worktree and does not include untracked files), and `git hash-object` of each untracked file from `git ls-files --others --exclude-standard`. Do not stage, stash or commit to compute this.
 
 **A. Bugbot prompt:**
 
@@ -116,7 +133,11 @@ If `bun` is missing, say so and the workflow stops at the gate (do not invent a 
 
 ## 2. Fix as findings arrive
 
-Do **not** wait for all reviews and checks to finish before fixing. Do not fix in the parent, except a single trivial one-line fix in one file.
+Do **not** wait for all reviews and checks to finish before fixing. Do **not** wait for the baseline, and do **not** hold a finding because its origin is `pre-existing` or still `?`.
+
+**Mechanical fixes stay in the parent.** Apply a fix yourself when it is safe and mechanical: it cannot change behaviour, and it needs no judgement. Prefer one Ultracite or Biome autofix invocation per wave when that tool already formats and drops unused imports (a single invocation, not a loop). Run the repo's formatter, or remove an unused import that has no side effect, only when that autofix does not cover it. Run the autofix before launching a subagent, and skip any file a subagent is already editing. If a mechanical edit would change behaviour, revert it and treat the finding as a judgement fix. Mechanical fixes still go through §3 and the hard gate.
+
+**Judgement fixes go to fix subagents.** Logic, security, UI, copy, tests, signature changes, refactors, and any edit with more than one reasonable fix are judgement. Leave those to the subagents below.
 
 Keep a running, deduplicated issue list (table below). Append rows as each stream returns. The table is a progress report, not a stopping point.
 
@@ -124,15 +145,16 @@ Keep a running, deduplicated issue list (table below). Append rows as each strea
 | --- | -------- | ------ | ------ | -------------------- | ----- |
 
 - **Source:** `Bugbot`, `Security`, `UI Smells`, `React Doctor` or `Ultracite` (combine sources when the same issue is reported twice).
-- **Origin:** `introduced` or `pre-existing`, by matching against the baseline (same file, rule and message; line numbers may shift). Review findings outside the diff are `pre-existing`. Until the baseline lands, mark `?`.
+- **Origin:** `introduced` or `pre-existing`, by matching against the baseline (same file, rule and message; line numbers may shift). Review findings outside the diff are `pre-existing`. Until the baseline lands, mark `?`, then fill the label in. Origin is for the recap. It does not set fix order.
 - Every Ultracite warning and every failing React Doctor check is its own row.
 - Drop findings that match `.rc-ignore`.
 
 As soon as a stream reports issues:
 
-- Dispatch fix subagents immediately for issues whose files are not already in flight. **Introduced issues go first; then fix pre-existing ones**, since the gate needs a clean tree.
-- Batch by file or subsystem. **Two fixers running together must never touch the same file.** Queue a finding if its file is already being edited; start it when that file is free.
-- Launch with `subagent_type: "generalPurpose"`, **at most 8 in parallel**. If there are more disjoint batches, wait for a slot, then launch the next.
+- Dispatch fixes immediately for issues whose files are not already in flight. Introduced and pre-existing issues are both fixed; the gate needs a clean whole tree. Apply mechanical fixes in the parent. Send judgement fixes to subagents.
+- The parent must not edit a file a fix subagent is already editing. If a file needs both a mechanical fix and a judgement fix, give that file to the subagent so there is one writer.
+- Batch judgement fixes by file or subsystem. **Two writers at once must never touch the same file** (the parent counts as a writer). Queue a finding if its file is already being edited; start it when that file is free.
+- Launch judgement fixes with `subagent_type: "generalPurpose"`, model **Composer 2.5 Fast**, **up to 8 in parallel**, all ready batches in a single message so they run together. If there are more disjoint batches, wait for a slot, then launch the next.
 - Prompt shape:
 
   ```
@@ -156,17 +178,35 @@ As soon as a stream reports issues:
   would change.
   ```
 
-- Parent skims the diffs and marks each row fixed, false positive or withheld (behaviour change, reported in §5).
+- Parent skims every diff, including its own mechanical edits, and marks each row fixed, false positive or withheld (behaviour change, reported in §5).
 - Fix every listed issue. Skip one only with a stated reason (a proven false positive with evidence, a withheld behaviour change, or a one-line why it is out of scope).
 - **Proven false positive:** append it to `.rc-ignore` (create the file if needed) as `<source> | <location or pattern> | <reason and evidence>`. It is committed with the fixes.
 
 ## 3. One final verification pass
 
-When the current fix wave is done **and** every stream has reported in, run **one** verification pass: Bugbot, security review, UI Smells (if UI files changed), and **all** project check parts, **in parallel**, in the same turn.
+When the current fix wave is done **and** every stream has reported in, compare the tree with the §1 fingerprint (`HEAD`, `git stash create`, and the untracked-file hashes).
 
-- Final project checks are **full** scope (the same work as `bun run check`), not changed-file-only. Incremental typecheck caches are fine. Do not run `bun run check` as a serial extra if the parts already cover it.
+**Unchanged tree.** When `HEAD` is the same commit and the fingerprint matches, no fix and no other edit has landed since the first review. Reuse the first Bugbot and security results, and the UI Smells result when that stream ran. Do not launch those reviewers again. Re-run a project check part only when the §1 pass limited it to changed files, this time at full scope, so the gate still covers the whole tree. Leave a part that already passed at full scope. If everything is green, go straight to §4. If a full-scope part fails, follow the failure rule at the end of this section.
+
+**Tree changed.** Scope Bugbot, security review and UI Smells to the files that differ from the first-review tree and the diff of those files. Pass that diff only. This replaces the §1 `Diff: branch changes` prompt, including under `full`, where §1 reviewed the whole repo. Give each reviewer enough context to judge those changes: the file list, the diff, the findings the fixes addressed, and the behaviour that must stay the same. When the edits are a gate-tool install or `.rc-ignore`, say that. UI Smells runs in this pass only when that diff touches `.tsx`, `.jsx`, `.vue`, `.svelte`, CSS or user-facing copy.
+
+On a changed tree, run that scoped review in parallel with **full-scope** project checks (the same work as `bun run check`). Incremental typecheck caches are fine. Do not run `bun run check` as a serial extra if the parts already cover it.
+
+Prompt shape for a scoped Bugbot or security review:
+
+```
+Full Repository Path: <absolute workspace path>
+Diff: files changed since the first review
+Changed files: <paths>
+Fix diff: <diff of those files only>
+Context: <findings these changes addressed, and the behaviour that must stay the same>
+Custom Instructions: <optional, including .rc-ignore>
+```
+
+Scoped UI Smells uses the §1 UI Smells task, limited to the UI files in that same diff. Do not change code.
+
 - If everything is green, go straight to §4.
-- If anything fails, fix it under the §2 rules, then **re-run only the checks that failed**, plus any other check whose scope includes a file just edited. Do not re-run an already-green Bugbot, security or UI Smells review unless a just-applied fix could reasonably have introduced a new issue there (for example a behaviour or auth change). Do not repeat a long serial loop of every check.
+- If anything fails, fix it under the §2 rules (mechanical fixes in the parent, up to 8 Composer 2.5 Fast fix subagents for the rest), then **re-run only the checks that failed**, plus any other check whose scope includes a file just edited. Scope any further review to the files just edited, with the same context. Do not re-run an already-green Bugbot, security or UI Smells review unless a just-applied fix could reasonably have introduced a new issue there (for example a behaviour or auth change). Do not repeat a long serial loop of every check.
 - If the **same** errors remain after **two** fix-and-verify passes, stop: report them verbatim and state that `/rc` did **not** pass. Do **not** commit or push in that case.
 
 ## 4. Commit and push
@@ -188,9 +228,11 @@ Only after the hard gate passes:
 
 One short recap:
 
-- **Issues:** total found, fixed, false positives and withheld, by source (`Bugbot`, `Security`, `UI Smells`, `React Doctor`, `Ultracite`), split into **introduced** and **pre-existing** counts. List any withheld behaviour-changing fixes in one line each.
+- **Issues:** total found, fixed, false positives and withheld, by source (`Bugbot`, `Security`, `UI Smells`, `React Doctor`, `Ultracite`), split into **introduced** and **pre-existing** counts. List any withheld behaviour-changing fixes in one line each. Say whether the baseline was a cache hit, rebuilt, skipped (`full`) or unavailable.
 - **Gate:** React Doctor % (or "not a React repo"), Ultracite errors/warnings, `bun run check` (or its parallel parts) exit code, and any gate tools installed. **Pass** only if all hold.
 - **Pre-commit safety:** secrets scan (tool used, result), blocked files, dependency audit (run or skipped, vulnerabilities fixed).
 - **Regression tests:** tests added, one line each, or "no test setup in this repo".
 - **`.rc-ignore`:** entries added.
+- **Fix subagents:** how many ran, and any model substitution (see Models). Count parent mechanical fixes separately.
+- **Timings (seconds):** prepare/baseline, each review stream, checks (initial, and verification when they ran again), each fix wave, verification (reviews reused or scoped), pre-commit safety, and the total from the start of §0.
 - **Commits:** list of commit subjects and the pushed branch (or "not pushed: `no push`").

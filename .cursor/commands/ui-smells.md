@@ -1,8 +1,7 @@
 ---
 name: ui-smells
 description: >-
-  Design, build or review a UI, page, component or interface copy against
-  the ui-smells checklist. The repo's own design system always wins.
+  Design, build or review a UI, page, component or interface copy against the ui-smells checklist. The repo's own design system always wins.
 ---
 
 # ui-smells
