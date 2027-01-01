@@ -3,10 +3,17 @@ import { describe, it } from "node:test";
 
 import { emptyListeningCatalogCache } from "@/lib/listening-catalog-cache";
 import type { ListenPlay } from "@/lib/listening-history";
-import { rebuildListeningStats as buildStats } from "@/lib/listening-stats";
 import {
+  LISTENING_STATS_UNKNOWN_GENRE,
+  rebuildListeningStats as buildStats,
+} from "@/lib/listening-stats";
+import {
+  canShowNewArtistsForYear,
+  earliestListenIsoDate,
   filterPlaysByYear,
+  formatStreakDays,
   mergedGenresForYear,
+  trackedSinceInYear,
   yearListeningSummary,
 } from "@/lib/listening-year-stats";
 
@@ -108,5 +115,49 @@ describe("listening year stats", () => {
     assert.ok(summary.repeatDayPeak);
     assert.equal(summary.repeatDayPeak?.count, 2);
     assert.equal(summary.lateNightShare, 0.5);
+    assert.equal(summary.trackedSinceIso, null);
+  });
+
+  it("drops Unknown from year genre totals", () => {
+    const plays = [
+      play("A", "Artist", Date.UTC(2026, 5, 1, 14, 0), ["Rock"]),
+      play("B", "Artist", Date.UTC(2026, 5, 2, 14, 0), null),
+    ];
+    const store = buildStats(plays);
+    const genres = mergedGenresForYear(store, "2026");
+
+    assert.deepEqual(genres, [{ count: 1, genre: "Rock" }]);
+    assert.equal(
+      store.months["2026-06"]?.genres[LISTENING_STATS_UNKNOWN_GENRE],
+      1
+    );
+  });
+
+  it("hides new artists when the year starts before tracking", () => {
+    const trackingStart = Date.parse("2026-10-29T10:00:00+10:00");
+    const plays = [
+      play("A", "Artist", trackingStart, ["Rock"]),
+      play("B", "Other", trackingStart + 60_000, ["Pop"]),
+    ];
+    const store = buildStats(plays);
+    const summary = yearListeningSummary(
+      store,
+      plays,
+      plays,
+      emptyListeningCatalogCache(),
+      "2026",
+      Date.parse("2026-12-01T10:00:00+10:00")
+    );
+
+    assert.equal(earliestListenIsoDate(plays), "2026-10-29");
+    assert.equal(canShowNewArtistsForYear("2026", "2026-10-29"), false);
+    assert.equal(trackedSinceInYear("2026", "2026-10-29"), "2026-10-29");
+    assert.equal(summary.newArtistCount, null);
+    assert.equal(summary.trackedSinceIso, "2026-10-29");
+  });
+
+  it("formats listening streaks in days", () => {
+    assert.equal(formatStreakDays(1), "1 day");
+    assert.equal(formatStreakDays(40), "40 days");
   });
 });

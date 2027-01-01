@@ -11,6 +11,7 @@ import {
   readListenHistory,
   sliceListenHistory,
 } from "@/lib/listening-history";
+import { calendarYearInBrisbane } from "@/lib/format-in-brisbane";
 import { listenMonthKey } from "@/lib/listening-month";
 import {
   LISTENING_CATALOG_CACHE_KV_KEY,
@@ -26,7 +27,7 @@ import {
 import {
   LISTENING_STATS_KV_KEY,
   parseListeningStats,
-  resolveListeningStatsMonth,
+  resolveListeningStatsMonthForYear,
 } from "@/lib/listening-stats";
 import { createPageMetadata, formatPageTitle } from "@/lib/metadata";
 import { workersEnv } from "@/lib/workers-env";
@@ -53,14 +54,17 @@ const [listeningRaw, statsRaw, catalogRaw] = kv
 
 const history = readListenHistory(listeningRaw);
 const stats = parseListeningStats(statsRaw);
-const { initialMonth, months } = resolveListeningStatsMonth(
-  stats,
-  Astro.url.searchParams.get("month")
-);
 const { initialYear, years } = resolveListeningYear(
   stats,
   Astro.url.searchParams.get("year")
 );
+const { initialMonth, months } = resolveListeningStatsMonthForYear(
+  stats,
+  Astro.url.searchParams.get("month"),
+  initialYear
+);
+const isCurrentListenYear =
+  initialYear === String(calendarYearInBrisbane());
 const yearPlays = filterPlaysByYear(history, initialYear);
 let catalogCache = parseListeningCatalogCache(catalogRaw);
 if (kv) {
@@ -119,6 +123,7 @@ const fullTitle = formatPageTitle("Music");
     <MusicYearStats
       client:idle
       initialYear={initialYear}
+      isCurrentYear={isCurrentListenYear}
       monthKey={initialMonth}
       summary={yearSummary}
       years={years}

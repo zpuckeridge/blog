@@ -7,8 +7,10 @@ import {
 } from "@/lib/expandable-list";
 import { formatPublishedLongDate } from "@/lib/format-in-brisbane";
 import {
+  formatStreakDays,
   formatYearStatShare,
   hasYearListeningData,
+  yearSectionTitle,
 } from "@/lib/listening-year-stats";
 import type { YearListeningSummary } from "@/lib/listening-year-stats";
 import { cn } from "@/lib/utils";
@@ -146,8 +148,7 @@ const buildYearStatRows = (summary: YearListeningSummary): StatRowData[] => {
     push({
       key: "longest-streak",
       label: "Longest listening streak",
-      meta: "Days in a row",
-      value: summary.longestStreakDays.toLocaleString(),
+      value: formatStreakDays(summary.longestStreakDays),
     });
   }
 
@@ -155,8 +156,7 @@ const buildYearStatRows = (summary: YearListeningSummary): StatRowData[] => {
     push({
       key: "current-streak",
       label: "Current streak",
-      meta: "Days in a row",
-      value: summary.currentStreakDays.toLocaleString(),
+      value: formatStreakDays(summary.currentStreakDays),
     });
   }
 
@@ -231,7 +231,7 @@ const YearSelectMenu = ({
 
   const yearHref = (year: string): string => {
     const params = new URLSearchParams();
-    if (monthKey) {
+    if (monthKey?.startsWith(`${year}-`)) {
       params.set("month", monthKey);
     }
     params.set("year", year);
@@ -275,12 +275,14 @@ const YearSelectMenu = ({
 
 const MusicYearStats = ({
   initialYear,
+  isCurrentYear,
   monthKey,
   pagePath = "/music",
   summary,
   years,
 }: {
   initialYear: string;
+  isCurrentYear: boolean;
   monthKey?: string;
   pagePath?: string;
   summary: YearListeningSummary;
@@ -288,14 +290,18 @@ const MusicYearStats = ({
 }) => {
   const hasData = hasYearListeningData(summary);
   const statRows = buildYearStatRows(summary);
+  const sectionTitle = isCurrentYear
+    ? yearSectionTitle(initialYear)
+    : initialYear;
 
   return (
     <section className="flex flex-col gap-3">
-      <YearSectionHeader title="Year to date" />
+      <YearSectionHeader title={sectionTitle} />
       <div className="flex flex-wrap items-center justify-between gap-y-2 text-sm">
         {hasData ? (
           <p className="m-0 text-muted-foreground tabular-nums">
-            {summary.plays.toLocaleString()} tracks played in {initialYear}
+            {summary.plays.toLocaleString()} tracks{" "}
+            {isCurrentYear ? `played in ${initialYear}` : `in ${initialYear}`}
           </p>
         ) : (
           <p className="m-0 text-muted-foreground">
@@ -321,6 +327,12 @@ const MusicYearStats = ({
             />
           ))}
         </ul>
+      ) : null}
+
+      {summary.trackedSinceIso ? (
+        <p className="m-0 text-muted-foreground text-xs">
+          Tracked since {formatPublishedLongDate(summary.trackedSinceIso)}
+        </p>
       ) : null}
     </section>
   );

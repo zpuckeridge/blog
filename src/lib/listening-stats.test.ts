@@ -7,6 +7,7 @@ import {
   LISTENING_STATS_UNKNOWN_GENRE,
   rebuildListeningStats,
   resolveListeningStatsMonth,
+  resolveListeningStatsMonthForYear,
 } from "@/lib/listening-stats";
 
 const play = (
@@ -50,6 +51,21 @@ describe("listening stats", () => {
     assert.equal(month.genres.Alternative, 1);
     assert.equal(month.tracks["a::artist"]?.count, 2);
     assert.equal(month.artists.artist?.count, 2);
+  });
+
+  it("defaults to the latest month in a past year", () => {
+    const store = rebuildListeningStats([
+      play("A", "Artist", Date.UTC(2026, 9, 1, 14, 0)),
+      play("B", "Other", Date.UTC(2026, 10, 15, 14, 0)),
+    ]);
+    const resolved = resolveListeningStatsMonthForYear(
+      store,
+      null,
+      "2026",
+      Date.UTC(2027, 0, 15, 14, 0)
+    );
+
+    assert.equal(resolved.initialMonth, "2026-11");
   });
 
   it("resolves month from query when present in stats", () => {

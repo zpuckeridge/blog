@@ -1,4 +1,7 @@
-import { BRISBANE_TIME_ZONE } from "@/lib/format-in-brisbane";
+import {
+  BRISBANE_TIME_ZONE,
+  calendarYearInBrisbane,
+} from "@/lib/format-in-brisbane";
 import type { ListenPlay } from "@/lib/listening-history";
 import { listenPlayedAt } from "@/lib/listening-history";
 import { listenMonthKey } from "@/lib/listening-month";
@@ -204,6 +207,32 @@ export const resolveListeningStatsMonth = (
       : (months[0] ?? defaultMonth);
 
   return { initialMonth, months };
+};
+
+/** When a past calendar year is selected, default to that year's latest month with stats. */
+export const resolveListeningStatsMonthForYear = (
+  stats: ListeningStatsStore,
+  requestedMonth: string | null | undefined,
+  year: string,
+  now = Date.now()
+): { initialMonth: string; months: string[] } => {
+  const months = sortedMonthKeys(stats);
+  const currentYear = String(calendarYearInBrisbane(now));
+
+  if (
+    requestedMonth &&
+    stats.months[requestedMonth] &&
+    requestedMonth.startsWith(`${year}-`)
+  ) {
+    return { initialMonth: requestedMonth, months };
+  }
+
+  const latestInYear = months.find((key) => key.startsWith(`${year}-`));
+  if (year !== currentYear && latestInYear !== undefined) {
+    return { initialMonth: latestInYear, months };
+  }
+
+  return resolveListeningStatsMonth(stats, requestedMonth, now);
 };
 
 const byCount = (

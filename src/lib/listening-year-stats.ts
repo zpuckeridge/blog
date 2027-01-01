@@ -8,7 +8,10 @@ import { catalogIdForPlay } from "@/lib/listening-enrich";
 import type { ListenPlay } from "@/lib/listening-history";
 import { listenPlayedAt } from "@/lib/listening-history";
 import { listeningIdentity } from "@/lib/listening-recents";
-import { isCountedGenreLabel } from "@/lib/listening-stats";
+import {
+  isCountedGenreLabel,
+  LISTENING_STATS_UNKNOWN_GENRE,
+} from "@/lib/listening-stats";
 import type {
   ListeningStatsMonth,
   ListeningStatsStore,
@@ -85,13 +88,16 @@ export const resolveListeningYear = (
   };
 };
 
+const isYearGenreLabel = (genre: string): boolean =>
+  isCountedGenreLabel(genre) && genre !== LISTENING_STATS_UNKNOWN_GENRE;
+
 const mergeGenreCounts = (
   months: ListeningStatsMonth[]
 ): Map<string, number> => {
   const merged = new Map<string, number>();
   for (const month of months) {
     for (const [genre, count] of Object.entries(month.genres)) {
-      if (!isCountedGenreLabel(genre)) {
+      if (!isYearGenreLabel(genre)) {
         continue;
       }
 
@@ -101,6 +107,51 @@ const mergeGenreCounts = (
 
   return merged;
 };
+
+export const earliestListenIsoDate = (
+  plays: readonly ListenPlay[]
+): string | null => {
+  let earliest: number | null = null;
+
+  for (const play of plays) {
+    const playedAt = listenPlayedAt(play);
+    if (earliest === null || playedAt < earliest) {
+      earliest = playedAt;
+    }
+  }
+
+  return earliest === null ? null : isoDateInBrisbane(earliest);
+};
+
+/** False when the calendar year starts before the first stored play. */
+export const canShowNewArtistsForYear = (
+  year: string,
+  earliestIso: string | null
+): boolean => {
+  if (!earliestIso) {
+    return false;
+  }
+
+  return `${year}-01-01` >= earliestIso;
+};
+
+/** Earliest play date when tracking began in the selected year; otherwise null. */
+export const trackedSinceInYear = (
+  year: string,
+  earliestIso: string | null
+): string | null => {
+  if (!earliestIso || !earliestIso.startsWith(`${year}-`)) {
+    return null;
+  }
+
+  return earliestIso;
+};
+
+export const yearSectionTitle = (year: string, now = Date.now()): string =>
+  year === String(calendarYearInBrisbane(now)) ? "Year to date" : year;
+
+export const formatStreakDays = (days: number): string =>
+  days === 1 ? "1 day" : `${days.toLocaleString()} days`;
 
 const brisbaneHour = (playedAt: number): number => {
   const parts = new Intl.DateTimeFormat("en-GB", {
@@ -202,6 +253,7 @@ export interface YearListeningSummary {
   repeatDayPeak: YearRepeatDayPeak | null;
   topDecadeLabel: string | null;
   topGenre: string | null;
+  trackedSinceIso: string | null;
   uniqueAlbums: number;
   uniqueArtists: number;
   uniqueSongs: number;
@@ -453,6 +505,9 @@ export const yearListeningSummary = (
   const { covered, minutes } = catalogMinutes(yearPlays, catalog);
   const release = releaseYearStats(yearPlays, catalog);
   const todayIso = isoDateInBrisbane(now);
+  const earliestIso = earliestListenIsoDate(allPlays);
+  const trackedSinceIso = trackedSinceInYear(year, earliestIso);
+  const showNewArtists = canShowNewArtistsForYear(year, earliestIso);
   const plays = aggregated.plays > 0 ? aggregated.plays : yearPlays.length;
   const playUniques =
     aggregated.plays > 0
@@ -477,11 +532,14 @@ export const yearListeningSummary = (
     lateNightShare: plays > 0 ? lateNight / plays : null,
     longestStreakDays: plays > 0 ? longestStreakOnDates(dates) : null,
     newArtistCount:
-      allPlays.length > 0 ? newArtistsInYear(allPlays, year) : null,
+      showNewArtists && allPlays.length > 0
+        ? newArtistsInYear(allPlays, year)
+        : null,
     plays,
     repeatDayPeak: repeatPeakForYear(yearPlays),
     topDecadeLabel: release.topDecade,
     topGenre: genreRows[0]?.genre ?? null,
+    trackedSinceIso,
     uniqueAlbums: playUniques.uniqueAlbums,
     uniqueArtists: playUniques.uniqueArtists,
     uniqueSongs: playUniques.uniqueSongs,
