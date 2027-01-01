@@ -1,7 +1,9 @@
 ---
 import MusicHistory from "@/components/music-history";
 import MusicStats from "@/components/music-stats";
+import MusicYearStats from "@/components/music-year-stats";
 import Layout from "@/layouts/layout.astro";
+import { createAppleMusicDeveloperToken } from "@/lib/apple-music-developer-token";
 import {
   filterListenHistoryByMonth,
   LISTENING_HISTORY_DISPLAY_MAX,
@@ -10,6 +12,17 @@ import {
   sliceListenHistory,
 } from "@/lib/listening-history";
 import { listenMonthKey } from "@/lib/listening-month";
+import {
+  LISTENING_CATALOG_CACHE_KV_KEY,
+  parseListeningCatalogCache,
+  refreshListeningCatalogCache,
+} from "@/lib/listening-catalog-cache";
+import {
+  catalogIdsFromPlays,
+  filterPlaysByYear,
+  resolveListeningYear,
+  yearListeningSummary,
+} from "@/lib/listening-year-stats";
 import {
   LISTENING_STATS_KV_KEY,
   parseListeningStats,
@@ -30,18 +43,44 @@ if (kv) {
   await ensureDevMusicSeed(kv);
 }
 
-const [listeningRaw, statsRaw] = kv
+const [listeningRaw, statsRaw, catalogRaw] = kv
   ? await Promise.all([
       kv.get(LISTENING_HISTORY_KV_KEY),
       kv.get(LISTENING_STATS_KV_KEY),
+      kv.get(LISTENING_CATALOG_CACHE_KV_KEY),
     ])
-  : [null, null];
+  : [null, null, null];
 
 const history = readListenHistory(listeningRaw);
 const stats = parseListeningStats(statsRaw);
 const { initialMonth, months } = resolveListeningStatsMonth(
   stats,
   Astro.url.searchParams.get("month")
+);
+const { initialYear, years } = resolveListeningYear(
+  stats,
+  Astro.url.searchParams.get("year")
+);
+const yearPlays = filterPlaysByYear(history, initialYear);
+let catalogCache = parseListeningCatalogCache(catalogRaw);
+if (kv) {
+  const developerToken = await createAppleMusicDeveloperToken(workersEnv);
+  const refreshed = await refreshListeningCatalogCache(
+    catalogCache,
+    catalogIdsFromPlays(yearPlays),
+    developerToken,
+    async (value) => {
+      await kv.put(LISTENING_CATALOG_CACHE_KV_KEY, value);
+    }
+  );
+  catalogCache = refreshed.cache;
+}
+const yearSummary = yearListeningSummary(
+  stats,
+  yearPlays,
+  history,
+  catalogCache,
+  initialYear
 );
 const monthHistory = filterListenHistoryByMonth(history, initialMonth);
 const listing = sliceListenHistory(
@@ -55,7 +94,7 @@ Astro.response.headers.set("Cache-Control", "private, no-store");
 
 const pageMeta = createPageMetadata({
   description:
-    "Recent Apple Music listening: monthly genre plays, top tracks, artists, albums, and plays for the selected month.",
+    "Recent Apple Music listening: year-to-date totals, monthly genre plays, top tracks, artists, albums, and plays for the selected month.",
   path: "/music",
   title: "Music",
 });
@@ -72,9 +111,18 @@ const fullTitle = formatPageTitle("Music");
     <div class="space-y-2">
       <h1 class="font-redaction text-black text-xl dark:text-white">Music</h1>
       <p class="text-sm text-muted-foreground">
-        Monthly stats and plays for the selected month, newest first.
+        Year-to-date totals and monthly stats for the selected periods, then
+        plays for the selected month, newest first.
       </p>
     </div>
+
+    <MusicYearStats
+      client:idle
+      initialYear={initialYear}
+      monthKey={initialMonth}
+      summary={yearSummary}
+      years={years}
+    />
 
     <MusicStats
       client:idle
@@ -82,6 +130,7 @@ const fullTitle = formatPageTitle("Music");
       monthPagePath="/music"
       months={months}
       stats={stats}
+      yearKey={initialYear}
     />
 
     <MusicHistory

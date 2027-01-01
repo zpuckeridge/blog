@@ -197,11 +197,13 @@ const MusicStats = ({
   monthPagePath = "/music",
   months,
   stats,
+  yearKey,
 }: {
   initialMonth: string;
   monthPagePath?: string;
   months: string[];
   stats: ListeningStatsStore;
+  yearKey?: string;
 }) => {
   const month = stats.months[initialMonth];
   const view = month ? monthStatsView(month) : null;
@@ -232,7 +234,14 @@ const MusicStats = ({
                       menuItemClassName,
                       isActive && "text-foreground"
                     )}
-                    href={`${monthPagePath}?month=${monthKey}`}
+                    href={(() => {
+                      const params = new URLSearchParams();
+                      params.set("month", monthKey);
+                      if (yearKey) {
+                        params.set("year", yearKey);
+                      }
+                      return `${monthPagePath}?${params.toString()}`;
+                    })()}
                     key={monthKey}
                   >
                     {formatListenMonthLabel(monthKey)}

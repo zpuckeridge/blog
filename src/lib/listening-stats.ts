@@ -48,7 +48,7 @@ export const emptyListeningStats = (): ListeningStatsStore => ({
   version: 1,
 });
 
-const isCountedGenreLabel = (genre: string): boolean =>
+export const isCountedGenreLabel = (genre: string): boolean =>
   genre.length > 0 && genre !== LISTENING_STATS_EXCLUDED_GENRE;
 
 const genreLabels = (play: ListenPlay): string[] => {
