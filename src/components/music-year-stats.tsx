@@ -109,7 +109,7 @@ const playsCard = (
 ): StatCardData => ({
   key: "plays",
   label: isCurrentYear ? "Tracks played" : "Tracks",
-  detail: isCurrentYear ? `In ${initialYear}` : `In ${initialYear} in total`,
+  detail: isCurrentYear ? `So far in ${initialYear}` : `In ${initialYear}`,
   value: summary.plays.toLocaleString(),
   wide: true,
 });
@@ -235,6 +235,7 @@ const detailStatCards = (summary: YearListeningSummary): StatCardData[] => {
       label: "Most repeated in one day",
       detail: `${summary.repeatDayPeak.track} · ${summary.repeatDayPeak.artist} · ${formatPublishedLongDate(summary.repeatDayPeak.date)}`,
       value: `${summary.repeatDayPeak.count.toLocaleString()} plays`,
+      wide: true,
     });
   }
 
