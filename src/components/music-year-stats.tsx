@@ -1,10 +1,8 @@
 import { Menu } from "@base-ui/react/menu";
+import type { ReactNode } from "react";
 import { RxChevronDown } from "react-icons/rx";
 
-import {
-  expandableListMetaClassName,
-  expandableListSectionHeaderMainClassName,
-} from "@/lib/expandable-list";
+import { expandableListSectionHeaderMainClassName } from "@/lib/expandable-list";
 import { formatPublishedLongDate } from "@/lib/format-in-brisbane";
 import {
   formatStreakDays,
@@ -26,38 +24,54 @@ const menuPopupClassName = cn(
 const menuItemClassName =
   "flex items-baseline gap-2 px-3 py-1 outline-hidden select-none data-highlighted:bg-background data-highlighted:text-foreground";
 
-const YearSectionHeader = ({ title }: { title: string }) => (
-  <div className={expandableListSectionHeaderMainClassName}>
-    <p className="shrink-0 text-muted-foreground text-sm">{title}</p>
-    <hr className="min-w-0 flex-1 border-dotted border-border" />
+const statCardClassName =
+  "flex min-w-0 flex-col gap-1 border border-border bg-muted px-3 py-2.5 dark:bg-neutral-900";
+
+const YearSectionHeader = ({
+  title,
+  yearMenu,
+}: {
+  title: string;
+  yearMenu?: ReactNode;
+}) => (
+  <div className="flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={cn(expandableListSectionHeaderMainClassName, "min-w-0 flex-1")}
+    >
+      <p className="shrink-0 text-muted-foreground text-sm">{title}</p>
+      <hr className="min-w-0 flex-1 border-dotted border-border" />
+    </div>
+    {yearMenu}
   </div>
 );
 
-const StatRow = ({
+const StatCard = ({
+  detail,
   label,
-  meta,
   value,
+  wide = false,
 }: {
+  detail?: string;
   label: string;
-  meta?: string;
   value: string;
+  wide?: boolean;
 }) => (
-  <li className="flex min-w-0 items-baseline justify-between gap-3 text-sm">
-    <span className="min-w-0 text-muted-foreground">{label}</span>
-    <span className="shrink-0 text-right">
-      <span className="tabular-nums">{value}</span>
-      {meta ? (
-        <span
-          className={cn(
-            expandableListMetaClassName,
-            "mt-0.5 block text-muted-foreground text-xs"
-          )}
-        >
-          {meta}
-        </span>
-      ) : null}
-    </span>
-  </li>
+  <article
+    className={cn(
+      statCardClassName,
+      wide && "col-span-2 sm:col-span-2 lg:col-span-2"
+    )}
+  >
+    <p className="m-0 text-muted-foreground text-xs">{label}</p>
+    <p className="m-0 font-medium text-foreground text-xl tabular-nums leading-tight">
+      {value}
+    </p>
+    {detail ? (
+      <p className="m-0 truncate text-muted-foreground text-xs" title={detail}>
+        {detail}
+      </p>
+    ) : null}
+  </article>
 );
 
 const formatMinutesEstimate = (minutes: number): string => {
@@ -74,145 +88,163 @@ const formatMinutesEstimate = (minutes: number): string => {
   return `~${hours.toLocaleString()} h ${remainder} min`;
 };
 
-interface StatRowData {
+interface StatCardData {
+  detail?: string;
   key: string;
   label: string;
-  meta?: string;
   value: string;
+  wide?: boolean;
 }
 
-const buildYearStatRows = (summary: YearListeningSummary): StatRowData[] => {
-  const rows: StatRowData[] = [];
+const playsCard = (
+  summary: YearListeningSummary,
+  initialYear: string,
+  isCurrentYear: boolean
+): StatCardData => ({
+  key: "plays",
+  label: isCurrentYear ? "Tracks played" : "Tracks",
+  detail: isCurrentYear ? `In ${initialYear}` : `In ${initialYear} in total`,
+  value: summary.plays.toLocaleString(),
+  wide: true,
+});
 
-  const push = (row: StatRowData | null): void => {
-    if (row) {
-      rows.push(row);
-    }
-  };
+const streakCards = (summary: YearListeningSummary): StatCardData[] => {
+  const cards: StatCardData[] = [];
+  if (summary.longestStreakDays !== null && summary.longestStreakDays > 1) {
+    cards.push({
+      key: "longest-streak",
+      label: "Longest streak",
+      value: formatStreakDays(summary.longestStreakDays),
+    });
+  }
+  if (summary.currentStreakDays !== null && summary.currentStreakDays > 0) {
+    cards.push({
+      key: "current-streak",
+      label: "Current streak",
+      value: formatStreakDays(summary.currentStreakDays),
+    });
+  }
+  return cards;
+};
+
+const catalogueCards = (summary: YearListeningSummary): StatCardData[] => {
+  const cards: StatCardData[] = [];
+  if (summary.averageReleaseYear !== null) {
+    cards.push({
+      key: "release-year",
+      label: "Average release year",
+      detail: "Apple Music catalogue",
+      value: String(summary.averageReleaseYear),
+    });
+  }
+  if (summary.topDecadeLabel) {
+    cards.push({
+      key: "decade",
+      label: "Top decade",
+      value: summary.topDecadeLabel,
+    });
+  }
+  return cards;
+};
+
+const detailStatCards = (summary: YearListeningSummary): StatCardData[] => {
+  const cards: StatCardData[] = [];
 
   if (summary.uniqueSongs > 0) {
-    push({
+    cards.push({
       key: "songs",
       label: "Unique songs",
       value: summary.uniqueSongs.toLocaleString(),
     });
   }
-
   if (summary.uniqueArtists > 0) {
-    push({
+    cards.push({
       key: "artists",
       label: "Unique artists",
       value: summary.uniqueArtists.toLocaleString(),
     });
   }
-
   if (summary.uniqueAlbums > 0) {
-    push({
+    cards.push({
       key: "albums",
       label: "Unique albums",
       value: summary.uniqueAlbums.toLocaleString(),
     });
   }
-
   if (summary.estimatedMinutes !== null) {
-    push({
+    cards.push({
       key: "minutes",
-      label: "Estimated listening time",
-      meta: `Assumes full plays; ${summary.estimatedMinutesCoveredPlays.toLocaleString()} of ${summary.plays.toLocaleString()} plays had a cached song length.`,
+      label: "Est. listening time",
+      detail: `Full plays; ${summary.estimatedMinutesCoveredPlays.toLocaleString()} of ${summary.plays.toLocaleString()} with length`,
       value: formatMinutesEstimate(summary.estimatedMinutes),
     });
   }
-
   if (summary.topGenre) {
-    push({
+    cards.push({
       key: "genre",
       label: "Top genre",
-      meta:
+      detail:
         summary.genreCount > 0
           ? `${summary.genreCount.toLocaleString()} genres`
           : undefined,
       value: summary.topGenre,
     });
   }
-
   if (summary.newArtistCount !== null && summary.newArtistCount > 0) {
-    push({
+    cards.push({
       key: "new-artists",
       label: "New artists",
-      meta: "First play this year",
+      detail: "First play this year",
       value: summary.newArtistCount.toLocaleString(),
     });
   }
 
-  if (summary.longestStreakDays !== null && summary.longestStreakDays > 1) {
-    push({
-      key: "longest-streak",
-      label: "Longest listening streak",
-      value: formatStreakDays(summary.longestStreakDays),
-    });
-  }
-
-  if (summary.currentStreakDays !== null && summary.currentStreakDays > 0) {
-    push({
-      key: "current-streak",
-      label: "Current streak",
-      value: formatStreakDays(summary.currentStreakDays),
-    });
-  }
+  cards.push(...streakCards(summary));
 
   if (summary.busiestWeekday) {
-    push({
+    cards.push({
       key: "weekday",
       label: "Busiest weekday",
       value: summary.busiestWeekday,
     });
   }
-
   if (summary.busiestHourLabel) {
-    push({
+    cards.push({
       key: "hour",
       label: "Busiest hour",
-      meta: "Brisbane time",
+      detail: "Brisbane time",
       value: summary.busiestHourLabel,
     });
   }
-
   if (summary.lateNightShare !== null && summary.lateNightShare > 0) {
-    push({
+    cards.push({
       key: "late-night",
-      label: "Midnight–4 am plays",
+      label: "Midnight–4 am",
       value: formatYearStatShare(summary.lateNightShare),
     });
   }
-
   if (summary.repeatDayPeak) {
-    push({
+    cards.push({
       key: "repeat",
-      label: "Most repeated song in one day",
-      meta: `${summary.repeatDayPeak.track} · ${summary.repeatDayPeak.artist} · ${formatPublishedLongDate(summary.repeatDayPeak.date)}`,
-      value: summary.repeatDayPeak.count.toLocaleString(),
+      label: "Most repeated in one day",
+      detail: `${summary.repeatDayPeak.track} · ${summary.repeatDayPeak.artist} · ${formatPublishedLongDate(summary.repeatDayPeak.date)}`,
+      value: `${summary.repeatDayPeak.count.toLocaleString()} plays`,
     });
   }
 
-  if (summary.averageReleaseYear !== null) {
-    push({
-      key: "release-year",
-      label: "Average release year",
-      meta: "From Apple Music catalogue dates",
-      value: String(summary.averageReleaseYear),
-    });
-  }
+  cards.push(...catalogueCards(summary));
 
-  if (summary.topDecadeLabel) {
-    push({
-      key: "decade",
-      label: "Top decade",
-      value: summary.topDecadeLabel,
-    });
-  }
-
-  return rows;
+  return cards;
 };
+
+const buildYearStatCards = (
+  summary: YearListeningSummary,
+  initialYear: string,
+  isCurrentYear: boolean
+): StatCardData[] => [
+  playsCard(summary, initialYear, isCurrentYear),
+  ...detailStatCards(summary),
+];
 
 const YearSelectMenu = ({
   initialYear,
@@ -243,7 +275,7 @@ const YearSelectMenu = ({
       <Menu.Trigger
         aria-label="Choose year"
         className={cn(
-          "inline-flex items-center justify-between gap-2 border border-input px-3 py-1 text-left text-muted-foreground shadow-xs outline-hidden select-none transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground",
+          "inline-flex shrink-0 items-center justify-between gap-2 border border-input px-3 py-1 text-left text-muted-foreground shadow-xs outline-hidden select-none transition-transform duration-150 hover:bg-muted focus-visible:bg-muted active:scale-[0.97] data-[popup-open]:bg-muted data-[popup-open]:text-foreground",
           menuEase
         )}
       >
@@ -289,45 +321,42 @@ const MusicYearStats = ({
   years: string[];
 }) => {
   const hasData = hasYearListeningData(summary);
-  const statRows = buildYearStatRows(summary);
   const sectionTitle = isCurrentYear
     ? yearSectionTitle(initialYear)
     : initialYear;
+  const yearMenu = (
+    <YearSelectMenu
+      initialYear={initialYear}
+      monthKey={monthKey}
+      pagePath={pagePath}
+      years={years}
+    />
+  );
+  const statCards = hasData
+    ? buildYearStatCards(summary, initialYear, isCurrentYear)
+    : [];
 
   return (
     <section className="flex flex-col gap-3">
-      <YearSectionHeader title={sectionTitle} />
-      <div className="flex flex-wrap items-center justify-between gap-y-2 text-sm">
-        {hasData ? (
-          <p className="m-0 text-muted-foreground tabular-nums">
-            {summary.plays.toLocaleString()} tracks{" "}
-            {isCurrentYear ? `played in ${initialYear}` : `in ${initialYear}`}
-          </p>
-        ) : (
-          <p className="m-0 text-muted-foreground">
-            No listening logged for {initialYear} yet.
-          </p>
-        )}
-        <YearSelectMenu
-          initialYear={initialYear}
-          monthKey={monthKey}
-          pagePath={pagePath}
-          years={years}
-        />
-      </div>
+      <YearSectionHeader title={sectionTitle} yearMenu={yearMenu} />
 
-      {hasData && statRows.length > 0 ? (
-        <ul className="m-0 flex list-none flex-col gap-1 p-0">
-          {statRows.map((row) => (
-            <StatRow
-              key={row.key}
-              label={row.label}
-              meta={row.meta}
-              value={row.value}
+      {hasData ? (
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+          {statCards.map((card) => (
+            <StatCard
+              detail={card.detail}
+              key={card.key}
+              label={card.label}
+              value={card.value}
+              wide={card.wide}
             />
           ))}
-        </ul>
-      ) : null}
+        </div>
+      ) : (
+        <p className="m-0 text-muted-foreground text-sm">
+          No listening logged for {initialYear} yet.
+        </p>
+      )}
 
       {summary.trackedSinceIso ? (
         <p className="m-0 text-muted-foreground text-xs">
