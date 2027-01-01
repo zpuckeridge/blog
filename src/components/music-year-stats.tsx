@@ -67,7 +67,13 @@ const StatCard = ({
       {value}
     </p>
     {detail ? (
-      <p className="m-0 truncate text-muted-foreground text-xs" title={detail}>
+      <p
+        className={cn(
+          "m-0 text-muted-foreground text-xs",
+          wide ? "line-clamp-2" : "truncate"
+        )}
+        title={detail}
+      >
         {detail}
       </p>
     ) : null}
